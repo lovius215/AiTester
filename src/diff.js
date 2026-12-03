@@ -11,7 +11,8 @@ async function runDiff({ cwd = process.cwd(), flags = {}, promptFn = null } = {}
     cwd,
     lang,
     overrideSpecDir: flags['spec-dir'] || flags.specDir,
-    promptFn
+    promptFn,
+    ...(flags.json ? { interactive: false } : {})
   });
 
   if (!specCheck.ok) {

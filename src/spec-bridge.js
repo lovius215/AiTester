@@ -52,6 +52,9 @@ function listFilesRecursive(dirPath, base = dirPath) {
   const results = [];
   const entries = fs.readdirSync(dirPath, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
+    if (entry.name.startsWith('.') || entry.name === 'Thumbs.db' || entry.name === 'desktop.ini') {
+      continue;
+    }
     const full = path.join(dirPath, entry.name);
     if (entry.isDirectory()) {
       results.push(...listFilesRecursive(full, base));
@@ -84,12 +87,36 @@ function extractStatusFromSrs(srsContent) {
   return match ? match[1].trim() : 'Unknown';
 }
 
-function detectHasUi(reqDir, handoffContent, files) {
+const NON_TABLE_HEADINGS = new Set([
+  'overview',
+  'summary',
+  'notes',
+  'note',
+  'migration',
+  'migrations',
+  'index',
+  'indexes',
+  'constraints',
+  'changelog',
+  'schema',
+  'tables',
+  'relations',
+  'relationships'
+]);
+
+function detectHasUi(reqDir, handoffContent, files, srsContent = '') {
   const noUiPattern = /(無\s*UI\s*介面需求|无\s*UI\s*界面需求|No\s*UI\s*(?:interface\s*)?requirements?|UI\s*なし|UI\s*인터페이스\s*없음)/i;
-  if (noUiPattern.test(handoffContent || '')) {
+  if (noUiPattern.test(handoffContent || '') || noUiPattern.test(srsContent || '')) {
     return false;
   }
-  return files.some((f) => f === 'uml/wireframe.puml' || f.endsWith('wireframe.puml'));
+  if (files.some((f) => f === 'uml/wireframe.puml' || f.endsWith('wireframe.puml'))) {
+    return true;
+  }
+  const uiSpecPattern = /(^##\s+(?:UI\b|畫面|画面|Screen|Wireframe)|畫面規格|画面规格|畫面元素|画面元素|UI\s*規格|UI\s*仕様|UI\s*명세)/im;
+  if (uiSpecPattern.test(srsContent || '') || uiSpecPattern.test(handoffContent || '')) {
+    return true;
+  }
+  return false;
 }
 
 function extractEntitiesForImpact(reqDir, files) {
@@ -103,9 +130,12 @@ function extractEntitiesForImpact(reqDir, files) {
   }
   if (files.includes('db-schema.md')) {
     const db = fs.readFileSync(path.join(reqDir, 'db-schema.md'), 'utf8');
-    const tblMatches = db.match(/^##\s+([a-zA-Z0-9_]+)/gm) || [];
+    const tblMatches = db.match(/^##\s+`?[a-zA-Z][a-zA-Z0-9_]*`?\s*$/gm) || [];
     for (const m of tblMatches) {
-      entities.add(`db:${m.replace(/^##\s+/, '').trim()}`);
+      const name = m.replace(/^##\s+/, '').replace(/`/g, '').trim();
+      if (name && !NON_TABLE_HEADINGS.has(name.toLowerCase())) {
+        entities.add(`db:${name}`);
+      }
     }
   }
   return entities;
@@ -145,7 +175,7 @@ function scanRequirements(projectDir) {
       dirPath: fullDir,
       title: extractTitleFromSrs(srsContent, slug),
       status: extractStatusFromSrs(srsContent),
-      hasUi: detectHasUi(fullDir, handoffContent, files),
+      hasUi: detectHasUi(fullDir, handoffContent, files, srsContent),
       files,
       specHash,
       entities: Array.from(entities),

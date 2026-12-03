@@ -13,6 +13,7 @@ const {
   RISK_LEVELS,
   RUN_STATUSES,
   EXECUTOR_TYPES,
+  CONFIG_FILE,
   readConfig
 } = require('./config');
 const { t } = require('./i18n');
@@ -93,14 +94,25 @@ async function runVerify({ cwd = process.cwd(), flags = {}, promptFn = null } = 
     console.log(t(lang, 'verifyStart'));
   }
 
-  if (!cfg.exists) {
+  const cfgPath = path.join(cwd, CONFIG_FILE);
+  if (!fs.existsSync(cfgPath)) {
     issues.push({ type: 'MISSING_CONFIG', file: '.sa-qa.json', detail: 'Run `sa-qa init` first.' });
   } else {
-    if (!SUPPORTED_LANGS.includes(cfg.lang)) {
-      issues.push({ type: 'INVALID_LANG', file: '.sa-qa.json', detail: cfg.lang });
+    let rawCfg = null;
+    try {
+      rawCfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    } catch (err) {
+      issues.push({ type: 'CORRUPTED_CONFIG', file: '.sa-qa.json', detail: err && err.message ? err.message : 'Invalid JSON' });
     }
-    if (!EXPORT_FORMATS.includes(cfg.defaultExport)) {
-      issues.push({ type: 'INVALID_EXPORT_FORMAT', file: '.sa-qa.json', detail: cfg.defaultExport });
+    if (rawCfg !== null && (typeof rawCfg !== 'object' || Array.isArray(rawCfg))) {
+      issues.push({ type: 'CORRUPTED_CONFIG', file: '.sa-qa.json', detail: '.sa-qa.json root must be a JSON object' });
+    } else if (rawCfg) {
+      if (!SUPPORTED_LANGS.includes(rawCfg.lang)) {
+        issues.push({ type: 'INVALID_LANG', file: '.sa-qa.json', detail: String(rawCfg.lang) });
+      }
+      if (!EXPORT_FORMATS.includes(rawCfg.defaultExport)) {
+        issues.push({ type: 'INVALID_EXPORT_FORMAT', file: '.sa-qa.json', detail: String(rawCfg.defaultExport) });
+      }
     }
   }
 
@@ -117,7 +129,8 @@ async function runVerify({ cwd = process.cwd(), flags = {}, promptFn = null } = 
       cwd,
       lang,
       overrideSpecDir: flags['spec-dir'] || flags.specDir,
-      promptFn
+      promptFn,
+      ...(flags.json ? { interactive: false } : {})
     });
     if (!specCheck.ok) {
       issues.push({
@@ -322,7 +335,11 @@ function runSelfCheck(repoRoot) {
     'README.en.md',
     'README.ja.md',
     'README.ko.md',
-    '.github/workflows/publish.yml'
+    'docs/workflow.zh-TW.svg',
+    'docs/workflow.zh-CN.svg',
+    'docs/workflow.en.svg',
+    'docs/workflow.ja.svg',
+    'docs/workflow.ko.svg'
   ];
 
   const missing = requiredFiles.filter((f) => !fs.existsSync(path.join(repoRoot, f)));
@@ -373,7 +390,11 @@ async function runStatus({ cwd = process.cwd(), subcommand = 'status', flags = {
     const { findBrowserExecutable } = require('./exporter');
     const { hasGitInstalled } = require('./git');
     const browser = findBrowserExecutable();
-    const specCheck = await ensureValidSpecDir({ cwd, lang });
+    const specCheck = await ensureValidSpecDir({
+      cwd,
+      lang,
+      ...(flags.json ? { interactive: false } : {})
+    });
     const doctorInfo = {
       node: process.version,
       git: hasGitInstalled(),

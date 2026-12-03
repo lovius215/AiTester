@@ -132,6 +132,12 @@ function exportHtml(runData, lang = 'zh-TW', { printableOnly = false } = {}) {
   .badge.P2 { background: #fef9c3; color: #854d0e; }
   .badge.P3 { background: #f1f5f9; color: #475569; }
   .badge.REG { background: #ede9fe; color: #5b21b6; }
+  .badge.st-Pass { background: #dcfce7; color: #166534; }
+  .badge.st-Fail { background: #fee2e2; color: #991b1b; }
+  .badge.st-Blocked { background: #fef3c7; color: #92400e; }
+  .badge.st-Pending { background: #f1f5f9; color: #475569; }
+  .badge.st-NA { background: #e2e8f0; color: #475569; }
+  .print-actual { display: none; white-space: pre-wrap; word-break: break-word; font-size: 13px; border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; background: #f8fafc; }
   .tc-title { font-weight: 700; font-size: 15px; margin: 4px 0 8px; cursor: pointer; }
   .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; font-size: 13px; }
   #caseList.compact .case-card:not(.expanded) .grid-2 { display: none; }
@@ -146,7 +152,7 @@ function exportHtml(runData, lang = 'zh-TW', { printableOnly = false } = {}) {
   .bug-btn { margin-left: auto; background: #fef2f2; border-color: #fecaca; color: #991b1b; font-size: 12px; padding: 5px 10px; }
   .exec-row { display: grid; grid-template-columns: 2fr 150px 130px 130px 160px; gap: 8px; margin-top: 10px; align-items: start; }
   @media (max-width: 860px) { .exec-row { grid-template-columns: 1fr; } }
-  @media print { .actions, .filters, .notice, .no-print, .bug-btn { display: none !important; } body { background: #fff; } .case-card { break-inside: avoid; } }
+  @media print { .actions, .filters, .notice, .no-print, .bug-btn { display: none !important; } textarea.actual-input { display: none !important; } .print-actual { display: block !important; } #caseList.compact .case-card .grid-2 { display: grid !important; } * { -webkit-print-color-adjust: exact; print-color-adjust: exact; } body { background: #fff; } .case-card { break-inside: avoid; } }
 </style>
 </head>
 <body>
@@ -237,6 +243,7 @@ function exportHtml(runData, lang = 'zh-TW', { printableOnly = false } = {}) {
             if (s.testedAt !== undefined) it.testedAt = s.testedAt;
             if (s.actualResult !== undefined) it.actualResult = s.actualResult;
             if (s.defectId !== undefined) it.defectId = s.defectId;
+            if (s.executorType !== undefined) it.executorType = s.executorType;
             if (typeof s.humanVerified === 'boolean') it.humanVerified = s.humanVerified;
           }
         });
@@ -381,13 +388,17 @@ function exportHtml(runData, lang = 'zh-TW', { printableOnly = false } = {}) {
       banner.className = 'blocking-banner';
     }
 
+    var applicable = total - na;
+    var passRate = applicable > 0 ? Math.round((pass / applicable) * 100) + '%' : '100%';
     var ui = I18N.ui;
     var kpis = [
       [ui.kpiTotal, total],
       [ui.kpiDone, done + ' / ' + total],
       [ui.kpiPass, pass],
       [ui.kpiFail, fail],
-      [ui.kpiBlocked, blocked]
+      [ui.kpiBlocked, blocked],
+      [ui.kpiNA || 'N/A', na],
+      [ui.kpiPassRate || 'Pass Rate', passRate]
     ];
     var bar = document.getElementById('kpiBar');
     bar.innerHTML = '';
@@ -443,6 +454,10 @@ function exportHtml(runData, lang = 'zh-TW', { printableOnly = false } = {}) {
       appendBadge(it.risk, it.risk);
       if (it.isRegression) appendBadge('REG', 'REG');
       appendBadge(it.executionMode || 'manual');
+      var stBadge = document.createElement('span');
+      stBadge.className = 'badge st-badge st-' + String(it.status || 'Pending').replace('/', '');
+      stBadge.textContent = I18N.statuses[it.status] || it.status || 'Pending';
+      badges.appendChild(stBadge);
       head.appendChild(badges);
       var src = document.createElement('span');
       src.className = 'subtitle';
@@ -481,9 +496,14 @@ function exportHtml(runData, lang = 'zh-TW', { printableOnly = false } = {}) {
       var actLbl = document.createElement('label');
       actLbl.textContent = I18N.ui.colActual;
       var actIn = document.createElement('textarea');
+      actIn.className = 'actual-input';
       actIn.value = it.actualResult || '';
+      var printAct = document.createElement('div');
+      printAct.className = 'print-actual';
+      printAct.textContent = it.actualResult || '-';
       actWrap.appendChild(actLbl);
       actWrap.appendChild(actIn);
+      actWrap.appendChild(printAct);
 
       var defWrap = document.createElement('div');
       var defLbl = document.createElement('label');
@@ -549,9 +569,20 @@ function exportHtml(runData, lang = 'zh-TW', { printableOnly = false } = {}) {
             it.tester = gTester;
             tIn.value = gTester;
           }
+          it.executorType = 'human';
+          if (s !== 'Pending') {
+            it.humanVerified = true;
+            hvIn.checked = true;
+          } else {
+            it.humanVerified = false;
+            hvIn.checked = false;
+          }
           it.testedAt = new Date().toISOString();
           tsIn.value = it.testedAt;
-          card.className = 'case-card st-' + s.replace('/', '');
+          var isExp = card.classList.contains('expanded');
+          card.className = 'case-card st-' + s.replace('/', '') + (isExp ? ' expanded' : '');
+          stBadge.className = 'badge st-badge st-' + s.replace('/', '');
+          stBadge.textContent = I18N.statuses[s] || s;
           btnList.forEach(function(other) {
             other.className = 'st-btn' + (other.getAttribute('data-st') === s ? ' active' : '');
           });
@@ -568,7 +599,11 @@ function exportHtml(runData, lang = 'zh-TW', { printableOnly = false } = {}) {
       statusBar.appendChild(bugBtn);
       card.appendChild(statusBar);
 
-      actIn.addEventListener('input', function() { it.actualResult = actIn.value; saveLocal(); });
+      actIn.addEventListener('input', function() {
+        it.actualResult = actIn.value;
+        printAct.textContent = actIn.value || '-';
+        saveLocal();
+      });
       defIn.addEventListener('input', function() { it.defectId = defIn.value; saveLocal(); });
       tIn.addEventListener('input', function() { it.tester = tIn.value; saveLocal(); });
       hvIn.addEventListener('change', function() { it.humanVerified = hvIn.checked; saveLocal(); });
@@ -619,8 +654,8 @@ function exportHtml(runData, lang = 'zh-TW', { printableOnly = false } = {}) {
           return {
             tcId: it.tcId,
             status: it.status,
-            tester: it.tester || document.getElementById('globalTester').value.trim(),
-            executorType: 'human',
+            tester: it.tester || (it.status !== 'Pending' ? document.getElementById('globalTester').value.trim() : ''),
+            executorType: it.executorType || 'human',
             humanVerified: Boolean(it.humanVerified),
             testedAt: it.testedAt || '',
             actualResult: it.actualResult || '',
@@ -662,6 +697,7 @@ function exportHtml(runData, lang = 'zh-TW', { printableOnly = false } = {}) {
   var btnReset = document.getElementById('btnReset');
   if (btnReset) {
     btnReset.addEventListener('click', function() {
+      if (!window.confirm(I18N.ui.confirmReset || 'Clear locally saved draft progress and reload?')) return;
       try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
       location.reload();
     });
@@ -722,6 +758,7 @@ function exportPdf(runData, lang, outPath, options = {}) {
       '--headless',
       '--disable-gpu',
       '--no-sandbox',
+      '--no-pdf-header-footer',
       `--print-to-pdf=${outPath}`,
       fileUrl
     ], { encoding: 'utf8', timeout: 15000 });
@@ -737,6 +774,16 @@ function exportPdf(runData, lang, outPath, options = {}) {
   }
 }
 
+function filterRunByRisk(runData, riskFlag) {
+  if (!riskFlag) return runData;
+  const riskSet = new Set(String(riskFlag).split(',').map((s) => s.trim().toUpperCase()).filter(Boolean));
+  if (riskSet.size === 0) return runData;
+  return {
+    ...runData,
+    items: (runData.items || []).filter((it) => riskSet.has(String(it.risk || '').toUpperCase()))
+  };
+}
+
 function resolveExportSource(cwd, target, flags = {}) {
   const cfg = readConfig(cwd);
   const runs = loadAllTestRuns(cwd);
@@ -745,14 +792,18 @@ function resolveExportSource(cwd, target, flags = {}) {
   if (target && String(target).toLowerCase() !== 'latest' && !isReqTarget) {
     const matchedRun = runs.find((r) => r.runId.toUpperCase() === String(target).toUpperCase());
     if (matchedRun) {
-      return { kind: 'run', runData: matchedRun, lang: matchedRun.lang || cfg.lang };
+      const filtered = filterRunByRisk(matchedRun, flags.risk);
+      if (filtered.items.length === 0) return { error: 'not_found', target };
+      return { kind: 'run', runData: filtered, lang: matchedRun.lang || cfg.lang };
     }
     return { error: 'run_not_found', target };
   }
 
   if (runs.length > 0 && (!target || String(target).toLowerCase() === 'latest')) {
     const latest = runs[runs.length - 1];
-    return { kind: 'run', runData: latest, lang: latest.lang || cfg.lang };
+    const filtered = filterRunByRisk(latest, flags.risk);
+    if (filtered.items.length === 0) return { error: 'not_found', target };
+    return { kind: 'run', runData: filtered, lang: latest.lang || cfg.lang };
   }
 
   // Build preview export from qa/test-cases/ (only for REQ-xxx target or when no runs exist & no specific run target was given)

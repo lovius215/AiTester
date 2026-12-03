@@ -46,5 +46,36 @@ Running `sa-qa init` interactively prompts for:
 - AI Chat: `qai` (`qa:init`) → `qap` (`qa:plan`) → `qag` (`qa:gen`) → `qar` (`qa:run`) → `qas` (`qa:sync`) → `qad` (`qa:diff`) → `qac` (`qa:commit`), plus reserved `qae` (`qa:exec`).
 - CLI: `init`, `config`, `gen`, `run`, `export`, `sync`, `diff`, `verify`, `commit`, `upgrade`, `status`, `doctor`, `instructions`, `rules`, `templates`.
 
+## 5. End-to-End Workflow Diagram
+
+![@loviusc/sa-qa End-to-End QA Workflow (English)](https://raw.githubusercontent.com/lovius215/AiTester/master/docs/workflow.en.svg)
+
+```text
+sa-spec ─▶ qai / init (lock lang + validate specDir) ─▶ qap (plan + spec-gaps.md) ─▶ qag / gen (5 categories + REG)
+  ─▶ qar / run (isolated run + HTML/CSV/PDF/MD) ─▶ Manual/AI Test ─▶ qas / sync (run.json + defects.md) ─▶ --from-failed retest ─▶ qac / commit
+```
+
+## 6. End-to-End Example (`REQ-001` User Login)
+
+```bash
+# 1. Initialize QA workspace and bind upstream sa-spec
+mkdir my-qa && cd my-qa
+sa-qa init --lang en --spec-dir ../my-spec --format html
+
+# 2. Generate UI / BIZ / FLOW / EDGE / PERM test cases and run 0-Token verify
+sa-qa gen --all
+sa-qa verify
+
+# 3. Create a P0/P1 smoke test run (auto-exports offline interactive HTML board)
+sa-qa run v1.0-sit --risk P0,P1 --env Staging --build v1.0.0 --tester Alice
+
+# 4. Sync downloaded JSON results back and auto-generate defects.md
+sa-qa sync latest --from RUN-20261203-v1-0-sit-results.json
+
+# 5. Create a focused retest run for Fail/Blocked items only, verify, and commit
+sa-qa run v1.0-retest --from-failed latest --tester Alice
+sa-qa verify && sa-qa commit -m "test(REQ-001): complete v1.0 SIT & retest"
+```
+
 ## License
 MIT

@@ -115,14 +115,21 @@ async function runCommit({ cwd = process.cwd(), message = '', flags = {} } = {})
     return { ok: false, reason: 'not_git_repo' };
   }
 
-  const addRes = runGit(['add', '.sa-qa.json', 'AGENTS.md', 'readme.md', 'qa'], cwd);
+  const stageTargets = ['.gitignore', '.sa-qa.json', 'AGENTS.md', 'readme.md', 'qa']
+    .filter((p) => fs.existsSync(path.join(cwd, p)));
+  if (stageTargets.length === 0) {
+    console.log('ℹ️ Nothing to stage.');
+    return { ok: true, committed: false };
+  }
+
+  const addRes = runGit(['add', ...stageTargets], cwd);
   if (addRes.status !== 0) {
     console.error(addRes.stderr || addRes.stdout);
     return { ok: false, reason: 'git_add_failed' };
   }
 
-  const statusRes = runGit(['status', '--porcelain'], cwd);
-  if (!String(statusRes.stdout || '').trim()) {
+  const diffRes = runGit(['diff', '--cached', '--quiet'], cwd);
+  if (diffRes.status === 0) {
     console.log('ℹ️ Nothing to commit, working tree clean.');
     return { ok: true, committed: false };
   }

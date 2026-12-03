@@ -650,7 +650,8 @@ async function runGen({ cwd = process.cwd(), target = null, flags = {}, promptFn
     cwd,
     lang,
     overrideSpecDir: flags['spec-dir'] || flags.specDir,
-    promptFn
+    promptFn,
+    ...(flags.json ? { interactive: false } : {})
   });
 
   if (!specCheck.ok) {

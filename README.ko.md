@@ -45,5 +45,36 @@ sa-qa init --lang ko --spec-dir ../my-spec --format html
 ## 4. AI 대화 명령어
 `qai` (`qa:init`) → `qap` (`qa:plan`) → `qag` (`qa:gen`) → `qar` (`qa:run`) → `qas` (`qa:sync`) → `qad` (`qa:diff`) → `qac` (`qa:commit`) (향후 AI 자동 실행용 `qae` / `qa:exec` 예약).
 
+## 5. 전체 워크플로우 다이어그램
+
+![@loviusc/sa-qa 엔드투엔드 QA 워크플로우（한국어）](https://raw.githubusercontent.com/lovius215/AiTester/master/docs/workflow.ko.svg)
+
+```text
+sa-spec ─▶ qai / init (언어 고정 + specDir 검증) ─▶ qap (범위 계획 + spec-gaps.md) ─▶ qag / gen (5대 분류 + REG)
+  ─▶ qar / run (독립 실행 + HTML/CSV/PDF/MD) ─▶ 수동/AI 테스트 ─▶ qas / sync (run.json + defects.md) ─▶ --from-failed 재테스트 ─▶ qac / commit
+```
+
+## 6. 실전 예제 (`REQ-001` 회원 로그인)
+
+```bash
+# 1. QA 워크스페이스 초기화 및 상위 sa-spec 연결
+mkdir my-qa && cd my-qa
+sa-qa init --lang ko --spec-dir ../my-spec --format html
+
+# 2. UI / BIZ / FLOW / EDGE / PERM 케이스 생성 및 0-Token 검증
+sa-qa gen --all
+sa-qa verify
+
+# 3. P0/P1 테스트 실행 생성 (오프라인 대화형 HTML 보드 자동 내보내기)
+sa-qa run v1.0-sit --risk P0,P1 --env Staging --build v1.0.0 --tester Alice
+
+# 4. 브라우저에서 저장한 결과 JSON 동기화 및 defects.md 자동 생성
+sa-qa sync latest --from RUN-20261203-v1-0-sit-results.json
+
+# 5. 수정 후 Fail/Blocked 항목만 추출해 재테스트 실행 생성 및 커밋
+sa-qa run v1.0-retest --from-failed latest --tester Alice
+sa-qa verify && sa-qa commit -m "test(REQ-001): v1.0 SIT 및 재테스트 완료"
+```
+
 ## License
 MIT

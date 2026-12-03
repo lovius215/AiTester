@@ -92,7 +92,74 @@ sa-qa config --spec-dir ../new-spec-path           # 重新綁定上游 sa-spec 
 
 ---
 
-## 4. 安裝與移除腳本
+## 4. 完整工作流程圖 (Workflow)
+
+![@loviusc/sa-qa 端到端 QA 測試工作流程（繁體中文）](https://raw.githubusercontent.com/lovius215/AiTester/master/docs/workflow.zh-TW.svg)
+
+```text
+sa-spec (上游規格) ─▶ qai / sa-qa init (鎖定語系 + 驗證 specDir) ─▶ qap (範圍規劃 + qa/spec-gaps.md)
+   │
+   ▼
+qag / sa-qa gen (產出 UI / BIZ / FLOW / EDGE / PERM + REG) ─▶ qar / sa-qa run (獨立輪次 + 匯出 HTML/CSV/PDF/MD)
+   │
+   ▼
+人工測試 / 未來 AI 實測 ─▶ qas / sa-qa sync (回寫 run.json + defects.md) ─▶ sa-qa run --from-failed latest (複測) ─▶ qac / sa-qa commit
+```
+
+---
+
+## 5. 實戰範例：從 `sa-spec` 驗收「會員登入 (`REQ-001`)」
+
+假設上游 `sa-spec` 專案位於 `../my-spec`，裡面已有 `REQ-001-user-login`：
+
+### Step 1：初始化 QA 工作區並綁定上游規格
+```bash
+mkdir my-qa && cd my-qa
+sa-qa init --lang zh-TW --spec-dir ../my-spec --format html
+# 🔗 已綁定上游 sa-spec 目錄：../my-spec（偵測到 1 個需求，上游語系：zh-TW）
+```
+
+### Step 2：產出 5 大分類測試案例並執行 0-Token 驗證
+```bash
+sa-qa gen --all
+sa-qa verify
+```
+會在 `qa/test-cases/REQ-001-user-login.md` 產出可追溯案例（預設保護既有檔案，若要重產請加 `--force`）：
+```text
+TC-REQ001-UI-001   | UI   | P2 | 驗證登入表單欄位、必填防呆與錯誤狀態顯示
+TC-REQ001-BIZ-001  | BIZ  | P0 | 驗證核心業務邏輯與 API / DB 契約一致性（正確帳密回傳 HTTP 200）
+TC-REQ001-FLOW-001 | FLOW | P1 | 驗證端到端登入流程與連續失敗鎖定狀態轉換
+TC-REQ001-EDGE-001 | EDGE | P1 | 驗證空值、超長字串、Emoji 與重複送出限流
+TC-REQ001-PERM-001 | PERM | P0 | 驗證未登入攔截 (401)、停用帳號 (403) 與密碼不外洩
+```
+
+### Step 3：建立測試輪次並匯出離線互動 HTML 測試板
+```bash
+sa-qa run v1.0-sit --risk P0,P1 --env Staging --build v1.0.0 --tester Alice
+# 🧪 已建立獨立測試輪次：RUN-20261203-v1-0-sit（共 4 筆案例）
+# 📤 已依場景匯出 (html)：qa/test-runs/RUN-20261203-v1-0-sit/exports/RUN-20261203-v1-0-sit.html
+```
+用瀏覽器打開該 `.html` 檔（完全離線），一鍵點選 `Pass` / `Fail` / `Blocked` / `N/A`，填寫實際結果與 `Defect ID` 後按「匯出結果 JSON」。
+
+### Step 4：回寫測試結果與自動產生缺陷報告 (`defects.md`)
+```bash
+sa-qa sync latest --from ~/Downloads/RUN-20261203-v1-0-sit-results.json
+# 🔄 已同步測試結果至 RUN-20261203-v1-0-sit（更新 4 筆，Pass: 3，Fail: 1，Blocked: 0）
+# ⚠️ Release Gate Warning: P0 blocking=1, P1 blocking=0
+```
+失敗案例會自動整理進 `qa/test-runs/RUN-20261203-v1-0-sit/defects.md`。
+
+### Step 5：開發修復後一鍵開複測輪次並歸檔
+```bash
+sa-qa run v1.0-retest --from-failed latest --tester Alice
+# 🧪 已建立獨立測試輪次：RUN-20261203-v1-0-retest（僅收錄上次 Fail/Blocked 的 1 筆案例）
+
+sa-qa verify && sa-qa commit -m "test(REQ-001): 完成 v1.0 SIT 驗收與複測"
+```
+
+---
+
+## 6. 安裝與移除腳本
 
 - macOS / Linux：`./scripts/install.sh`、`./scripts/install.sh --local`、`./scripts/update.sh`、`./scripts/uninstall.sh`
 - Windows：`scripts\install.bat`、`scripts\install.bat --local`、`scripts\update.bat`、`scripts\uninstall.bat`

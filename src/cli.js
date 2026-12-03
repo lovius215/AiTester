@@ -43,8 +43,12 @@ function parseArgs(argv) {
       flags.version = true;
       continue;
     }
-    if (token === '-m' && i + 1 < argv.length) {
-      flags.m = argv[++i];
+    if (token === '-m') {
+      if (i + 1 < argv.length && !argv[i + 1].startsWith('-')) {
+        flags.m = argv[++i];
+      } else {
+        flags.m = '';
+      }
       continue;
     }
     if (token.startsWith('--')) {
@@ -84,7 +88,7 @@ Usage:
   ${CLI_NAME} gen [REQ-xxx|--all] [--spec-dir <path>] [--force]
   ${CLI_NAME} run [label] [--req REQ-001] [--risk P0,P1] [--from-failed <run-id|latest>] [--env Staging] [--build v1.0.0] [--format html|csv|pdf|md] [--no-export]
   ${CLI_NAME} export <run-id|latest|REQ-xxx> [--format html|csv|pdf|md|all] [--risk P0,P1] [--output <path>]
-  ${CLI_NAME} sync [run-id|latest] --from <result.json|result.csv> [--force]
+  ${CLI_NAME} sync [run-id|latest] --from <result.json|result.csv> [--merge] [--force]
   ${CLI_NAME} diff [--spec-dir <path>] [--json]
   ${CLI_NAME} verify [--strict] [--skip-spec] [--json]
   ${CLI_NAME} commit [-m <message>] [--no-push]
@@ -140,10 +144,11 @@ async function main(argv = process.argv.slice(2)) {
         return 1;
       }
       if (!flags['no-export']) {
-        runExport({
+        const expRes = runExport({
           target: res.runId,
           flags: { ...flags, format: flags.format || cfg.defaultExport }
         });
+        if (!expRes.ok) return 1;
       }
       return 0;
     }

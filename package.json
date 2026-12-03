@@ -1,6 +1,6 @@
 {
   "name": "@loviusc/sa-qa",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Zero-dependency QA test design & verification CLI workbench powered by @loviusc/sa-spec (5-language i18n, interactive HTML/CSV/PDF/Markdown export, spec drift detection)",
   "keywords": [
     "qa",
@@ -36,6 +36,7 @@
     "src/",
     "templates/",
     "scripts/",
+    "docs/",
     "readme.md",
     "README.zh-TW.md",
     "README.zh-CN.md",

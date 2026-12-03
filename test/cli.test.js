@@ -17,7 +17,9 @@ const { runDiff } = require('../src/diff');
 const { runVerify, runSelfCheck } = require('../src/validator');
 const { runInstructions, runRules, runTemplates } = require('../src/instructions');
 const { runUpgrade } = require('../src/upgrade');
-const { hasConflictMarkers, findConflictFiles } = require('../src/git');
+const { hasConflictMarkers, findConflictFiles, runCommit, runGit } = require('../src/git');
+const { parseArgs } = require('../src/cli');
+const { scanRequirements } = require('../src/spec-bridge');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const BIN_PATH = path.join(REPO_ROOT, 'bin', 'sa-qa.js');
@@ -656,6 +658,324 @@ test('18. latest sorts runs chronologically (not alphabetically) and CSV sync co
     const retest = createTestRun({ cwd: qaDir, label: 'a-retest', fromFailed: sit.runId });
     const runs = loadAllTestRuns(qaDir);
     assert.equal(runs[runs.length - 1].runId, retest.runId);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('19. export respects --risk on runId, HTML preserves expanded/executorType, prints status/actual, confirms reset, and shows Pass Rate + N/A KPIs', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-qa-test-exp-fix-'));
+  try {
+    const specDir = createMockSaSpec(path.join(tmp, 'upstream-spec'));
+    const qaDir = path.join(tmp, 'qa-ws');
+    fs.mkdirSync(qaDir);
+    await runInit({ cwd: qaDir, flags: { lang: 'en', 'spec-dir': specDir, format: 'html' } });
+    await runGen({ cwd: qaDir, flags: { all: true } });
+
+    const runRes = createTestRun({ cwd: qaDir, label: 'all-risks' });
+    const expP0 = runExport({ cwd: qaDir, target: runRes.runId, flags: { format: 'html', risk: 'P0' } });
+    assert.equal(expP0.ok, true);
+    assert.equal(expP0.stats.total > 0, true);
+    assert.equal(expP0.stats.total < runRes.runData.items.length, true);
+
+    const html = fs.readFileSync(expP0.outputs[0].path, 'utf8');
+    assert.ok(html.includes('st-badge'));
+    assert.ok(html.includes('print-actual'));
+    assert.ok(html.includes('window.confirm'));
+    assert.ok(html.includes("card.classList.contains('expanded')"));
+    assert.ok(html.includes("it.executorType || 'human'"));
+    assert.ok(html.includes('kpiPassRate'));
+    assert.ok(html.includes('kpiNA'));
+    assert.ok(html.includes('it.humanVerified = true'));
+
+    const m = html.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(m);
+    const tmpJs = path.join(tmp, 'inline-19.js');
+    fs.writeFileSync(tmpJs, m[1], 'utf8');
+    const syn = spawnSync(process.execPath, ['--check', tmpJs], { encoding: 'utf8' });
+    assert.equal(syn.status, 0, syn.stderr);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('20. runSelfCheck verifies packaged files (including docs/workflow.*.svg) without requiring .github/', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-qa-test-selfpkg-'));
+  try {
+    const packMeta = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+    for (const relDir of ['bin', 'src', 'templates', 'scripts', 'docs']) {
+      fs.cpSync(path.join(REPO_ROOT, relDir), path.join(tmp, relDir), { recursive: true });
+    }
+    for (const f of ['package.json', 'readme.md', 'README.zh-TW.md', 'README.zh-CN.md', 'README.en.md', 'README.ja.md', 'README.ko.md']) {
+      fs.copyFileSync(path.join(REPO_ROOT, f), path.join(tmp, f));
+    }
+    assert.equal(packMeta.files.includes('docs/'), true);
+    const res = runSelfCheck(tmp);
+    assert.equal(res.ok, true);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('21. sync preserves fields on minimal CSV, normalizes Korean N/A, and --merge protects finished items', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-qa-test-sync-fix-'));
+  try {
+    const specDir = createMockSaSpec(path.join(tmp, 'upstream-spec'));
+    const qaDir = path.join(tmp, 'qa-ws');
+    fs.mkdirSync(qaDir);
+    await runInit({ cwd: qaDir, flags: { lang: 'ko', 'spec-dir': specDir } });
+    await runGen({ cwd: qaDir, flags: { all: true } });
+
+    const runRes = createTestRun({ cwd: qaDir, label: 'collab' });
+    const runId = runRes.runId;
+    const tc1 = runRes.runData.items[0].tcId;
+    const tc2 = runRes.runData.items[1].tcId;
+
+    // Seed tc1 with AI execution + details + defectId
+    const seedJson = path.join(tmp, 'seed.json');
+    fs.writeFileSync(seedJson, JSON.stringify({
+      runId,
+      items: [
+        { tcId: tc1, status: 'Fail', tester: 'AI-Bot', executorType: 'ai', humanVerified: true, actualResult: '500 Internal Error', defectId: 'BUG-777' }
+      ]
+    }), 'utf8');
+    runSync({ cwd: qaDir, runId, fromPath: seedJson });
+
+    // Import minimal 3-column CSV (missing actualResult, defectId, executorType, humanVerified) + Korean N/A
+    const minCsv = path.join(tmp, 'minimal.csv');
+    fs.writeFileSync(minCsv, `TC-ID,Status,Tester\n${tc1},Pass,Alice\n${tc2},해당 없음,Alice\n`, 'utf8');
+    const minRes = runSync({ cwd: qaDir, runId, fromPath: minCsv });
+    assert.equal(minRes.ok, true);
+
+    let afterMin = loadAllTestRuns(qaDir).find((r) => r.runId === runId);
+    const it1 = afterMin.items.find((i) => i.tcId === tc1);
+    const it2 = afterMin.items.find((i) => i.tcId === tc2);
+    assert.equal(it1.status, 'Pass');
+    assert.equal(it1.executorType, 'ai');
+    assert.equal(it1.humanVerified, true);
+    assert.equal(it1.actualResult, '500 Internal Error');
+    assert.equal(it1.defectId, 'BUG-777');
+    assert.equal(it2.status, 'N/A');
+
+    // Teammate exports full board where tc1 is still Pending, and syncs with --merge -> must NOT overwrite tc1 back to Pending!
+    const teammateJson = path.join(tmp, 'teammate.json');
+    fs.writeFileSync(teammateJson, JSON.stringify({
+      runId,
+      items: [
+        { tcId: tc1, status: 'Pending', tester: '', humanVerified: false, actualResult: '', defectId: '' },
+        { tcId: tc2, status: 'Pass', tester: 'Bob', humanVerified: true }
+      ]
+    }), 'utf8');
+    const mergeRes = runSync({ cwd: qaDir, runId, fromPath: teammateJson, flags: { merge: true } });
+    assert.equal(mergeRes.ok, true);
+
+    const afterMerge = loadAllTestRuns(qaDir).find((r) => r.runId === runId);
+    assert.equal(afterMerge.items.find((i) => i.tcId === tc1).status, 'Pass');
+    assert.equal(afterMerge.items.find((i) => i.tcId === tc1).humanVerified, true);
+    assert.equal(afterMerge.items.find((i) => i.tcId === tc1).actualResult, '500 Internal Error');
+    assert.equal(afterMerge.items.find((i) => i.tcId === tc2).status, 'Pass');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('22. spec-bridge ignores .DS_Store and Thumbs.db so specHash and diff do not false-trigger STALE', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-qa-test-dsstore-'));
+  try {
+    const specDir = createMockSaSpec(path.join(tmp, 'upstream-spec'));
+    const qaDir = path.join(tmp, 'qa-ws');
+    fs.mkdirSync(qaDir);
+    await runInit({ cwd: qaDir, flags: { lang: 'en', 'spec-dir': specDir } });
+    await runGen({ cwd: qaDir, flags: { all: true } });
+
+    fs.writeFileSync(path.join(specDir, 'project', 'REQ-001-user-login', '.DS_Store'), 'junk', 'utf8');
+    fs.writeFileSync(path.join(specDir, 'project', 'REQ-001-user-login', 'uml', 'Thumbs.db'), 'junk', 'utf8');
+
+    const diffRes = await runDiff({ cwd: qaDir });
+    assert.equal(diffRes.ok, true);
+    assert.equal(diffRes.summary.stale, 0);
+    assert.equal(diffRes.summary.upToDate, 2);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('23. runCommit stages .gitignore and safely skips empty commit even with untracked scratch files', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-qa-test-git-'));
+  try {
+    const specDir = createMockSaSpec(path.join(tmp, 'upstream-spec'));
+    const qaDir = path.join(tmp, 'qa-ws');
+    fs.mkdirSync(qaDir);
+    await runInit({ cwd: qaDir, flags: { lang: 'en', 'spec-dir': specDir } });
+    runGit(['config', 'user.name', 'Test User'], qaDir);
+    runGit(['config', 'user.email', 'test@example.com'], qaDir);
+
+    const firstCommit = await runCommit({ cwd: qaDir, message: 'test: init qa', flags: { 'no-push': true } });
+    assert.equal(firstCommit.ok, true);
+    assert.equal(firstCommit.committed, true);
+
+    const tracked = runGit(['ls-files', '.gitignore'], qaDir);
+    assert.equal(tracked.stdout.trim(), '.gitignore');
+
+    // Add untracked file outside commit targets -> should detect clean staged diff and NOT fail on empty commit
+    fs.writeFileSync(path.join(qaDir, 'scratch.txt'), 'temp', 'utf8');
+    const secondCommit = await runCommit({ cwd: qaDir, message: 'test: noop', flags: { 'no-push': true } });
+    assert.equal(secondCommit.ok, true);
+    assert.equal(secondCommit.committed, false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('24. --merge skips entire untouched Pending item (preserves Alice tester/executorType), warns on unknown TC-ID, and unescapes CSV formula quotes', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-qa-test-merge-deep-'));
+  try {
+    const specDir = createMockSaSpec(path.join(tmp, 'upstream-spec'));
+    const qaDir = path.join(tmp, 'qa-ws');
+    fs.mkdirSync(qaDir);
+    await runInit({ cwd: qaDir, flags: { lang: 'en', 'spec-dir': specDir } });
+    await runGen({ cwd: qaDir, flags: { all: true } });
+
+    const runRes = createTestRun({ cwd: qaDir, label: 'team-run' });
+    const runId = runRes.runId;
+    const tc1 = runRes.runData.items[0].tcId;
+    const tc2 = runRes.runData.items[1].tcId;
+
+    // Alice finished tc1
+    const aliceJson = path.join(tmp, 'alice.json');
+    fs.writeFileSync(aliceJson, JSON.stringify({
+      runId,
+      items: [{ tcId: tc1, status: 'Pass', tester: 'Alice', executorType: 'ai', humanVerified: true, actualResult: '=200 OK' }]
+    }), 'utf8');
+    runSync({ cwd: qaDir, runId, fromPath: aliceJson });
+
+    // Bob exports HTML (untouched tc1 is Pending, even if Bob's JSON carries tester: "Bob" & executorType: "human")
+    const bobJson = path.join(tmp, 'bob.json');
+    fs.writeFileSync(bobJson, JSON.stringify({
+      runId,
+      items: [
+        { tcId: tc1, status: 'Pending', tester: 'Bob', executorType: 'human', humanVerified: false },
+        { tcId: tc2, status: 'Fail', tester: 'Bob', executorType: 'human', actualResult: '401 missing', defectId: 'BUG-55' },
+        { tcId: 'TC-REQ999-BIZ-999', status: 'Pass', tester: 'Bob' }
+      ]
+    }), 'utf8');
+    const mergeRes = runSync({ cwd: qaDir, runId, fromPath: bobJson, flags: { merge: true } });
+    assert.equal(mergeRes.ok, true);
+    assert.equal(mergeRes.warnings.some((w) => w.type === 'UNKNOWN_TC_ID' && w.tcId === 'TC-REQ999-BIZ-999'), true);
+
+    const afterMerge = loadAllTestRuns(qaDir).find((r) => r.runId === runId);
+    const it1 = afterMerge.items.find((i) => i.tcId === tc1);
+    assert.equal(it1.status, 'Pass');
+    assert.equal(it1.tester, 'Alice');
+    assert.equal(it1.executorType, 'ai');
+    assert.equal(it1.humanVerified, true);
+
+    // Export CSV -> formula '=200 OK escaped as "'=200 OK" -> re-sync CSV must unescape back to '=200 OK'
+    const expCsv = runExport({ cwd: qaDir, target: runId, flags: { format: 'csv' } });
+    const csvRaw = fs.readFileSync(expCsv.outputs[0].path, 'utf8');
+    assert.ok(csvRaw.includes("'=200 OK"));
+    runSync({ cwd: qaDir, runId, fromPath: expCsv.outputs[0].path });
+    const afterCsv = loadAllTestRuns(qaDir).find((r) => r.runId === runId);
+    assert.equal(afterCsv.items.find((i) => i.tcId === tc1).actualResult, '=200 OK');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('25. HTML restores executorType, resets humanVerified on Pending, omits globalTester on Pending, expands compact print, and PDF passes --no-pdf-header-footer', () => {
+  const html = exportHtml({
+    runId: 'RUN-CHECK-25',
+    env: 'Staging',
+    buildVersion: 'v1.2.3',
+    items: [
+      {
+        tcId: 'TC-REQ001-BIZ-001',
+        reqId: 'REQ-001',
+        category: 'BIZ',
+        risk: 'P0',
+        title: 'Case 1',
+        sourceRef: 'REQ-001/srs.md',
+        preconditions: 'Pre',
+        steps: 'Step',
+        expectedResult: 'Exp',
+        status: 'Pending',
+        executorType: 'ai',
+        humanVerified: false
+      }
+    ]
+  }, 'en');
+
+  assert.ok(html.includes('if (s.executorType !== undefined) it.executorType = s.executorType;'));
+  assert.ok(html.includes("it.status !== 'Pending' ? document.getElementById('globalTester').value.trim() : ''"));
+  assert.ok(html.includes('it.humanVerified = false;'));
+  assert.ok(html.includes('#caseList.compact .case-card .grid-2 { display: grid !important; }'));
+  assert.ok(html.includes('print-color-adjust: exact'));
+
+  const exporterSrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'exporter.js'), 'utf8');
+  assert.ok(exporterSrc.includes("'--no-pdf-header-footer'"));
+
+  const m = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(m);
+  const tmpJs = path.join(os.tmpdir(), `sa-qa-inline25-${Date.now()}.js`);
+  try {
+    fs.writeFileSync(tmpJs, m[1], 'utf8');
+    const syn = spawnSync(process.execPath, ['--check', tmpJs], { encoding: 'utf8' });
+    assert.equal(syn.status, 0, syn.stderr);
+  } finally {
+    fs.rmSync(tmpJs, { force: true });
+  }
+});
+
+test('26. runVerify catches corrupted .sa-qa.json and raw invalid lang/defaultExport instead of masking with fallback', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-qa-test-cfg-verify-'));
+  try {
+    const specDir = createMockSaSpec(path.join(tmp, 'upstream-spec'));
+    const qaDir = path.join(tmp, 'qa-ws');
+    fs.mkdirSync(qaDir);
+    await runInit({ cwd: qaDir, flags: { lang: 'en', 'spec-dir': specDir } });
+
+    const cfgPath = path.join(qaDir, '.sa-qa.json');
+    fs.writeFileSync(cfgPath, JSON.stringify({ lang: 'fr-FR', defaultExport: 'xlsx', specDir }), 'utf8');
+    let res = await runVerify({ cwd: qaDir, flags: { json: true, 'skip-spec': true } });
+    assert.equal(res.ok, false);
+    assert.equal(res.issues.some((i) => i.type === 'INVALID_LANG'), true);
+    assert.equal(res.issues.some((i) => i.type === 'INVALID_EXPORT_FORMAT'), true);
+
+    fs.writeFileSync(cfgPath, '{ broken json', 'utf8');
+    res = await runVerify({ cwd: qaDir, flags: { json: true, 'skip-spec': true } });
+    assert.equal(res.ok, false);
+    assert.equal(res.issues.some((i) => i.type === 'CORRUPTED_CONFIG'), true);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('27. spec-bridge detects UI from srs UI section without wireframe.puml, filters DB non-table headings, and cli handles bare -m safely', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-qa-test-bridge-cli-'));
+  try {
+    const proj = path.join(tmp, 'project');
+    fs.mkdirSync(path.join(proj, 'REQ-010-dashboard'), { recursive: true });
+    fs.mkdirSync(path.join(proj, 'REQ-011-reports'), { recursive: true });
+
+    fs.writeFileSync(path.join(proj, 'REQ-010-dashboard', 'srs.md'), '# REQ-010 Dashboard\n\n## UI / 畫面規格\n- 顯示圖表\n', 'utf8');
+    fs.writeFileSync(path.join(proj, 'REQ-010-dashboard', 'db-schema.md'), '# DB\n\n## Overview\n說明\n\n## users\n| id |\n', 'utf8');
+
+    fs.writeFileSync(path.join(proj, 'REQ-011-reports', 'srs.md'), '# REQ-011 Reports\n', 'utf8');
+    fs.writeFileSync(path.join(proj, 'REQ-011-reports', 'db-schema.md'), '# DB\n\n## Overview\n說明\n\n## reports\n| id |\n', 'utf8');
+
+    const { reqs } = scanRequirements(proj);
+    const req10 = reqs.find((r) => r.id === 'REQ-010');
+    const req11 = reqs.find((r) => r.id === 'REQ-011');
+    assert.equal(req10.hasUi, true);
+    assert.equal(req10.entities.includes('db:Overview'), false);
+    assert.equal(req10.entities.includes('db:users'), true);
+    assert.deepEqual(req10.relatedReqs, []);
+    assert.deepEqual(req11.relatedReqs, []);
+
+    const parsed = parseArgs(['commit', '-m']);
+    assert.equal(parsed.command, 'commit');
+    assert.equal(parsed.target, null);
+    assert.equal(parsed.flags.m, '');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

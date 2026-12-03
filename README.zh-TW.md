@@ -45,5 +45,36 @@ sa-qa init --lang zh-TW --spec-dir ../my-spec --format html
 - AI 對話：`qai` (`qa:init`) → `qap` (`qa:plan`) → `qag` (`qa:gen`) → `qar` (`qa:run`) → `qas` (`qa:sync`) → `qad` (`qa:diff`) → `qac` (`qa:commit`)，預留 `qae` (`qa:exec`)。
 - CLI：`init`、`config`、`gen`、`run`、`export`、`sync`、`diff`、`verify`、`commit`、`upgrade`、`status`、`doctor`、`instructions`、`rules`、`templates`。
 
+## 5. 完整工作流程圖
+
+![@loviusc/sa-qa 端到端 QA 測試工作流程（繁體中文）](https://raw.githubusercontent.com/lovius215/AiTester/master/docs/workflow.zh-TW.svg)
+
+```text
+sa-spec ─▶ qai / init (鎖定語系 + 驗證 specDir) ─▶ qap (範圍規劃 + spec-gaps.md) ─▶ qag / gen (5 類 + REG)
+  ─▶ qar / run (獨立輪次 + HTML/CSV/PDF/MD) ─▶ 人工/AI 實測 ─▶ qas / sync (run.json + defects.md) ─▶ --from-failed 複測 ─▶ qac / commit
+```
+
+## 6. 實戰範例（以 `REQ-001` 會員登入為例）
+
+```bash
+# 1. 初始化並綁定上游 sa-spec
+mkdir my-qa && cd my-qa
+sa-qa init --lang zh-TW --spec-dir ../my-spec --format html
+
+# 2. 產出 UI / BIZ / FLOW / EDGE / PERM 案例並執行 0-Token 驗證
+sa-qa gen --all
+sa-qa verify
+
+# 3. 建立 P0/P1 測試輪次（自動匯出離線互動 HTML 測試板）
+sa-qa run v1.0-sit --risk P0,P1 --env Staging --build v1.0.0 --tester Alice
+
+# 4. 瀏覽器點測完下載結果 JSON 後回寫，自動產生 defects.md
+sa-qa sync latest --from RUN-20261203-v1-0-sit-results.json
+
+# 5. 修復後一鍵只抽 Fail/Blocked 開複測輪次並驗證歸檔
+sa-qa run v1.0-retest --from-failed latest --tester Alice
+sa-qa verify && sa-qa commit -m "test(REQ-001): 完成驗收與複測"
+```
+
 ## License
 MIT

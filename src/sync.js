@@ -12,6 +12,11 @@ const {
   rebuildQaIndex
 } = require('./cases');
 
+function unescapeCsvFormula(val) {
+  const s = String(val === undefined || val === null ? '' : val);
+  return /^'[=+@\t-]/.test(s) ? s.slice(1) : s;
+}
+
 function normalizeRunStatus(raw) {
   const cleaned = String(raw === undefined || raw === null ? '' : raw)
     .trim()
@@ -25,7 +30,7 @@ function normalizeRunStatus(raw) {
   if (low === 'fail' || low === 'failed' || low === '失敗' || low === '失败' || low === '不合格' || low === '실패') return 'Fail';
   if (low === 'blocked' || low === 'block' || low === '受阻' || low === '阻塞' || low === 'ブロック' || low === '차단') return 'Blocked';
   if (low === 'pending' || low === '未測' || low === '未测' || low === '未実施' || low === '대기') return 'Pending';
-  if (low === 'n/a' || low === 'na' || low === '不適用' || low === '不适用' || low === '対象外') return 'N/A';
+  if (low === 'n/a' || low === 'na' || low === '不適用' || low === '不适用' || low === '対象外' || low === '해당 없음' || low === '해당없음') return 'N/A';
   return null; // Explicitly invalid
 }
 
@@ -122,9 +127,11 @@ function parseResultsFromFile(fromPath) {
   if (rows.length < 2) return { ok: true, meta: { runId: '', env: '', buildVersion: '' }, items: [] };
   const header = rows[0].map((h) => String(h || '').trim());
 
+  const allowFallback = header.length >= 20;
   const findCol = (patterns, fallbackIdx) => {
     const idx = header.findIndex((h) => patterns.some((re) => re.test(h)));
-    return idx >= 0 ? idx : fallbackIdx;
+    if (idx >= 0) return idx;
+    return allowFallback ? fallbackIdx : -1;
   };
 
   const idxTc = findCol([/TC-ID/i, /案例編號/, /用例编号/, /テストID/, /케이스 ID/], 0);
@@ -136,23 +143,34 @@ function parseResultsFromFile(fromPath) {
   const idxActual = findCol([/Actual/i, /實際結果/, /实际结果/, /実績/, /실제 결과/], 18);
   const idxDefect = findCol([/Defect/i, /關聯缺陷/, /关联缺陷/, /不具合/], 19);
 
+  if (idxTc < 0) {
+    return { ok: true, meta: { runId: '', env: '', buildVersion: '' }, items: [] };
+  }
+
   const items = [];
   for (let r = 1; r < rows.length; r++) {
     const cols = rows[r];
     if (!cols || cols.length === 0) continue;
     const tcId = String(cols[idxTc] || '').trim();
     if (!tcId) continue;
-    const verifiedStr = String(cols[idxVerified] || '').trim().toLowerCase();
-    items.push({
-      tcId,
-      status: String(cols[idxStatus] || '').trim(),
-      tester: String(cols[idxTester] || '').trim(),
-      executorType: String(cols[idxExecType] || '').trim() || 'human',
-      humanVerified: verifiedStr === 'yes' || verifiedStr === 'true' || verifiedStr === '1',
-      testedAt: String(cols[idxTestedAt] || '').trim(),
-      actualResult: String(cols[idxActual] || '').trim(),
-      defectId: String(cols[idxDefect] || '').trim()
-    });
+
+    const patch = { tcId };
+    if (idxStatus >= 0) patch.status = String(cols[idxStatus] || '').trim();
+    if (idxTester >= 0) patch.tester = unescapeCsvFormula(String(cols[idxTester] || '').trim());
+    if (idxExecType >= 0) {
+      const execVal = String(cols[idxExecType] || '').trim();
+      if (execVal) patch.executorType = execVal;
+    }
+    if (idxVerified >= 0) {
+      const verifiedStr = String(cols[idxVerified] || '').trim().toLowerCase();
+      if (verifiedStr !== '') {
+        patch.humanVerified = verifiedStr === 'yes' || verifiedStr === 'true' || verifiedStr === '1';
+      }
+    }
+    if (idxTestedAt >= 0) patch.testedAt = String(cols[idxTestedAt] || '').trim();
+    if (idxActual >= 0) patch.actualResult = unescapeCsvFormula(String(cols[idxActual] || '').trim());
+    if (idxDefect >= 0) patch.defectId = unescapeCsvFormula(String(cols[idxDefect] || '').trim());
+    items.push(patch);
   }
   return { ok: true, meta: { runId: '', env: '', buildVersion: '' }, items };
 }
@@ -221,9 +239,18 @@ function runSync({ cwd = process.cwd(), runId = null, fromPath = null, flags = {
     return { ok: false, reason: 'corrupted_run_json', runId: resolvedRunId };
   }
 
+  const isMerge = Boolean(flags.merge);
   const byId = new Map(parsed.items.map((it) => [it.tcId, it]));
+  const existingTcSet = new Set((runData.items || []).map((it) => it.tcId));
   const warnings = [];
   let updatedCount = 0;
+
+  for (const incoming of parsed.items) {
+    if (!existingTcSet.has(incoming.tcId)) {
+      warnings.push({ type: 'UNKNOWN_TC_ID', tcId: incoming.tcId });
+      console.warn(`⚠️ Unknown TC-ID in result file (not in ${resolvedRunId}): ${incoming.tcId}`);
+    }
+  }
 
   if (parsed.meta.env) runData.env = parsed.meta.env;
   if (parsed.meta.buildVersion) runData.buildVersion = parsed.meta.buildVersion;
@@ -231,6 +258,14 @@ function runSync({ cwd = process.cwd(), runId = null, fromPath = null, flags = {
   for (const item of runData.items || []) {
     const patch = byId.get(item.tcId);
     if (!patch) continue;
+
+    // In --merge mode, an untouched Pending record must never overwrite any field of an already-executed item
+    if (isMerge && patch.status !== undefined && patch.status !== '') {
+      const incomingNorm = normalizeRunStatus(patch.status);
+      if (incomingNorm === 'Pending' && item.status !== 'Pending') {
+        continue;
+      }
+    }
 
     let itemChanged = false;
 
@@ -240,8 +275,10 @@ function runSync({ cwd = process.cwd(), runId = null, fromPath = null, flags = {
         warnings.push({ type: 'INVALID_STATUS', tcId: item.tcId, value: patch.status });
         console.warn(`⚠️ Ignored invalid status for ${item.tcId}: "${patch.status}"`);
       } else if (normalized && item.status !== normalized) {
-        item.status = normalized;
-        itemChanged = true;
+        if (!(isMerge && normalized === 'Pending' && item.status !== 'Pending')) {
+          item.status = normalized;
+          itemChanged = true;
+        }
       }
     }
 
@@ -254,8 +291,10 @@ function runSync({ cwd = process.cwd(), runId = null, fromPath = null, flags = {
       itemChanged = true;
     }
     if (typeof patch.humanVerified === 'boolean' && Boolean(item.humanVerified) !== patch.humanVerified) {
-      item.humanVerified = patch.humanVerified;
-      itemChanged = true;
+      if (!(isMerge && patch.humanVerified === false && item.humanVerified === true)) {
+        item.humanVerified = patch.humanVerified;
+        itemChanged = true;
+      }
     }
     if (patch.testedAt && item.testedAt !== patch.testedAt) {
       item.testedAt = patch.testedAt;
@@ -264,12 +303,16 @@ function runSync({ cwd = process.cwd(), runId = null, fromPath = null, flags = {
       item.testedAt = new Date().toISOString();
     }
     if (patch.actualResult !== undefined && (item.actualResult || '') !== patch.actualResult) {
-      item.actualResult = patch.actualResult;
-      itemChanged = true;
+      if (!(isMerge && patch.actualResult === '' && Boolean(item.actualResult))) {
+        item.actualResult = patch.actualResult;
+        itemChanged = true;
+      }
     }
     if (patch.defectId !== undefined && (item.defectId || '') !== patch.defectId) {
-      item.defectId = patch.defectId;
-      itemChanged = true;
+      if (!(isMerge && patch.defectId === '' && Boolean(item.defectId))) {
+        item.defectId = patch.defectId;
+        itemChanged = true;
+      }
     }
 
     if (itemChanged) {
