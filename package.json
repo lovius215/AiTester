@@ -1,0 +1,54 @@
+{
+  "name": "@loviusc/sa-qa",
+  "version": "0.1.0",
+  "description": "Zero-dependency QA test design & verification CLI workbench powered by @loviusc/sa-spec (5-language i18n, interactive HTML/CSV/PDF/Markdown export, spec drift detection)",
+  "keywords": [
+    "qa",
+    "testing",
+    "test-cases",
+    "sa-spec",
+    "ai-agent",
+    "cli",
+    "workbench",
+    "zero-dependency",
+    "i18n"
+  ],
+  "homepage": "https://github.com/loviusc/sa-qa#readme",
+  "bugs": {
+    "url": "https://github.com/loviusc/sa-qa/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/loviusc/sa-qa.git"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "license": "MIT",
+  "author": "loviusc",
+  "type": "commonjs",
+  "bin": {
+    "sa-qa": "./bin/sa-qa.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "templates/",
+    "scripts/",
+    "readme.md",
+    "README.zh-TW.md",
+    "README.zh-CN.md",
+    "README.en.md",
+    "README.ja.md",
+    "README.ko.md"
+  ],
+  "scripts": {
+    "start": "node ./bin/sa-qa.js",
+    "check": "node ./bin/sa-qa.js check --self",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
