@@ -1,0 +1,16 @@
+{
+  "tool": "@loviusc/sa-qa",
+  "version": "0.1.2",
+  "lang": "ko",
+  "mode": "workbench",
+  "specDir": "../upstream-spec/ko",
+  "defaultExport": "html",
+  "categories": [
+    "UI",
+    "BIZ",
+    "FLOW",
+    "EDGE",
+    "PERM"
+  ],
+  "updatedAt": "2026-12-10T14:52:07.304Z"
+}

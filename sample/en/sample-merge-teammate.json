@@ -1,0 +1,19 @@
+{
+  "runId": "RUN-20261210-v1-0-sit",
+  "items": [
+    {
+      "tcId": "TC-REQ001-BIZ-001",
+      "status": "Pending",
+      "tester": "Bob"
+    },
+    {
+      "tcId": "TC-REQ001-UI-001",
+      "status": "Pass",
+      "tester": "Bob",
+      "executorType": "human",
+      "humanVerified": true,
+      "testedAt": "2026-12-10T10:20:00.000Z",
+      "actualResult": "Form required validation and inline error banner render correctly"
+    }
+  ]
+}

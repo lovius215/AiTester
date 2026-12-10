@@ -11,7 +11,11 @@ const {
   formatDateStamp
 } = require('./config');
 const { getLangPack, t } = require('./i18n');
-const { ensureValidSpecDir } = require('./spec-bridge');
+const {
+  ensureValidSpecDir,
+  extractEndpointsFromOpenApi,
+  extractTablesFromDbSchema
+} = require('./spec-bridge');
 
 function sanitizeSlug(input) {
   return String(input || 'run')
@@ -26,13 +30,11 @@ function readOptionalFile(filePath) {
 }
 
 function extractEndpoints(openapiText) {
-  const matches = String(openapiText || '').match(/^\s{2}(\/[^\s:]+):/gm) || [];
-  return matches.map((m) => m.trim().replace(/:$/, ''));
+  return extractEndpointsFromOpenApi(openapiText);
 }
 
 function extractTables(dbText) {
-  const matches = String(dbText || '').match(/^##\s+([a-zA-Z0-9_]+)/gm) || [];
-  return matches.map((m) => m.replace(/^##\s+/, '').trim());
+  return extractTablesFromDbSchema(dbText);
 }
 
 function extractAcceptanceLines(srsText) {
@@ -402,10 +404,10 @@ function parseTestCaseFile(filePath) {
   const content = fs.readFileSync(filePath, 'utf8');
   const lines = content.split(/\r?\n/);
 
-  const reqIdMatch = content.match(/\*\*(?:REQ-ID|需求編號|需求编号|要件ID|요구사항 ID)\*\*:\s*`([^`]+)`/);
-  const reqDirMatch = content.match(/\*\*reqDir\*\*:\s*`([^`]+)`/);
-  const hashMatch = content.match(/\*\*Spec Hash\*\*:\s*`([^`]+)`/);
-  const hasUiMatch = content.match(/\*\*hasUi\*\*:\s*`(true|false)`/);
+  const reqIdMatch = content.match(/\*\*(?:REQ-ID|需求編號|需求编号|要件ID|요구사항 ID)\*\*\s*[:：]\s*`([^`]+)`/);
+  const reqDirMatch = content.match(/\*\*reqDir\*\*\s*[:：]\s*`([^`]+)`/);
+  const hashMatch = content.match(/\*\*Spec Hash\*\*\s*[:：]\s*`([^`]+)`/);
+  const hasUiMatch = content.match(/\*\*hasUi\*\*\s*[:：]\s*`(true|false)`/);
   const titleMatch = content.match(/^#\s+(REQ-\d+)\s+(.+?)\s+—\s+Test Cases/m);
 
   const meta = {
@@ -423,7 +425,7 @@ function parseTestCaseFile(filePath) {
   let readingSteps = false;
 
   for (const line of lines) {
-    const h2 = line.match(/^##\s+(TC-[A-Z0-9-]+):\s*(.+)$/);
+    const h2 = line.match(/^##\s+(TC-[A-Z0-9-]+)\s*[:：]\s*(.+)$/);
     if (h2) {
       if (current) meta.cases.push(current);
       current = {
@@ -448,18 +450,37 @@ function parseTestCaseFile(filePath) {
 
     if (!current) continue;
 
-    if (/^- \*\*steps\*\*:/.test(line)) {
+    const stepsHeader = line.match(/^- \*\*steps\*\*\s*[:：]\s*(.*)$/);
+    if (stepsHeader) {
       readingSteps = true;
+      const inlineStep = stepsHeader[1].trim();
+      if (inlineStep) {
+        current.steps = current.steps ? `${current.steps}\n${inlineStep}` : inlineStep;
+      }
       continue;
     }
 
-    if (readingSteps && /^\s{2,}-\s+/.test(line)) {
-      const stepText = line.replace(/^\s{2,}-\s+/, '').trim();
-      current.steps = current.steps ? `${current.steps}\n${stepText}` : stepText;
-      continue;
+    if (readingSteps) {
+      const bulletStep = line.match(/^(?:\s{2,}|\t)([-*])\s+(.*)$/);
+      const numberedStep = line.match(/^\s*(\d+[.)])\s+(.*)$/);
+      if (bulletStep) {
+        const body = bulletStep[2].trim();
+        if (body) {
+          current.steps = current.steps ? `${current.steps}\n${body}` : body;
+        }
+        continue;
+      }
+      if (numberedStep) {
+        const body = numberedStep[2].trim();
+        if (body) {
+          const formatted = `${numberedStep[1]} ${body}`;
+          current.steps = current.steps ? `${current.steps}\n${formatted}` : formatted;
+        }
+        continue;
+      }
     }
 
-    const field = line.match(/^- \*\*([a-zA-Z]+)\*\*:\s*(.*)$/);
+    const field = line.match(/^- \*\*([a-zA-Z]+)\*\*\s*[:：]\s*(.*)$/);
     if (field) {
       readingSteps = false;
       const key = field[1];

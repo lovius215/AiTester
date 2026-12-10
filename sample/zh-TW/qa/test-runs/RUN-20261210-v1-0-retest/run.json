@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "runId": "RUN-20261210-v1-0-retest",
+  "label": "v1.0-retest",
+  "parentRunId": "RUN-20261210-v1-0-sit",
+  "lang": "zh-TW",
+  "env": "Staging",
+  "buildVersion": "v1.0.1",
+  "createdAt": "2026-12-10T14:52:04.432Z",
+  "updatedAt": "2026-12-10T14:52:04.432Z",
+  "filters": {
+    "req": null,
+    "risk": null,
+    "fromFailed": "RUN-20261210-v1-0-sit"
+  },
+  "items": [
+    {
+      "tcId": "TC-REQ001-BIZ-002",
+      "reqId": "REQ-001",
+      "category": "BIZ",
+      "isRegression": true,
+      "impactScope": "REQ-002",
+      "risk": "P0",
+      "riskReason": "核心功能流程與 API/DB 資料正確性驗證; 與既有需求共享 API/DB 關聯，需執行回歸驗證 (REQ-002)",
+      "title": "驗證核心業務邏輯與 API / DB 契約一致性 (錯誤密碼連續 5 次鎖定帳號 15 分鐘並回傳 HTTP 423)",
+      "sourceRef": "REQ-001-user-login/openapi.yaml#/api/v1/auth/login",
+      "preconditions": "資料庫已初始化且目標測試資料已備妥 (users)",
+      "steps": "1. 準備合法請求資料呼叫對應 API 或功能\n2. 檢查 HTTP 回應狀態碼與 JSON Payload\n3. 檢查目標資料表寫入結果\nTarget: /api/v1/auth/login",
+      "expectedResult": "錯誤密碼連續 5 次鎖定帳號 15 分鐘並回傳 HTTP 423",
+      "executionMode": "api",
+      "status": "Pending",
+      "tester": "",
+      "executorType": "human",
+      "humanVerified": false,
+      "testedAt": "",
+      "actualResult": "",
+      "defectId": "BUG-101"
+    },
+    {
+      "tcId": "TC-REQ001-FLOW-001",
+      "reqId": "REQ-001",
+      "category": "FLOW",
+      "isRegression": true,
+      "impactScope": "REQ-002",
+      "risk": "P1",
+      "riskReason": "與既有需求共享 API/DB 關聯，需執行回歸驗證",
+      "title": "會員登入與認證 - 驗證端到端主要流程與狀態轉換順序",
+      "sourceRef": "REQ-001-user-login/uml/sequence.puml",
+      "preconditions": "已具備完整前置角色帳號與初始狀態資料",
+      "steps": "1. 依 UML 循序／狀態圖依序執行主要業務步驟\n2. 嘗試非法狀態轉換或中斷後重新操作",
+      "expectedResult": "主要流程順利完成，非法狀態轉換應被系統安全阻擋",
+      "executionMode": "ui-browser",
+      "status": "Pending",
+      "tester": "",
+      "executorType": "human",
+      "humanVerified": false,
+      "testedAt": "",
+      "actualResult": "",
+      "defectId": "BUG-102"
+    }
+  ]
+}

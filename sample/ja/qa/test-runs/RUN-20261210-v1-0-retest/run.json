@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "runId": "RUN-20261210-v1-0-retest",
+  "label": "v1.0-retest",
+  "parentRunId": "RUN-20261210-v1-0-sit",
+  "lang": "ja",
+  "env": "Staging",
+  "buildVersion": "v1.0.1",
+  "createdAt": "2026-12-10T14:52:06.954Z",
+  "updatedAt": "2026-12-10T14:52:06.954Z",
+  "filters": {
+    "req": null,
+    "risk": null,
+    "fromFailed": "RUN-20261210-v1-0-sit"
+  },
+  "items": [
+    {
+      "tcId": "TC-REQ001-BIZ-002",
+      "reqId": "REQ-001",
+      "category": "BIZ",
+      "isRegression": true,
+      "impactScope": "REQ-002",
+      "risk": "P0",
+      "riskReason": "主要受け入れ基準と API/DB 契約の整合性検証; 他要件と API/DB を共有するため回帰テストが必要 (REQ-002)",
+      "title": "コアビジネスロジックと API / DB 契約整合性の検証 (パスワードを5回連続で誤ると15分間ロックし HTTP 423 を返却する)",
+      "sourceRef": "REQ-001-user-login/openapi.yaml#/api/v1/auth/login",
+      "preconditions": "DB に基準テストデータが準備されていること (users)",
+      "steps": "1. 正常なリクエストを送信\n2. HTTP ステータスとレスポンススキーマを確認\n3. DB 更新結果を確認\nTarget: /api/v1/auth/login",
+      "expectedResult": "パスワードを5回連続で誤ると15分間ロックし HTTP 423 を返却する",
+      "executionMode": "api",
+      "status": "Pending",
+      "tester": "",
+      "executorType": "human",
+      "humanVerified": false,
+      "testedAt": "",
+      "actualResult": "",
+      "defectId": "BUG-101"
+    },
+    {
+      "tcId": "TC-REQ001-FLOW-001",
+      "reqId": "REQ-001",
+      "category": "FLOW",
+      "isRegression": true,
+      "impactScope": "REQ-002",
+      "risk": "P1",
+      "riskReason": "他要件と API/DB を共有するため回帰テストが必要",
+      "title": "会員ログイン・認証 - E2E メインフローと状態遷移順序の検証",
+      "sourceRef": "REQ-001-user-login/uml/sequence.puml",
+      "preconditions": "必要なロールアカウントと初期状態データが準備されていること",
+      "steps": "1. UML に沿って正常フローを実行\n2. 不正な状態遷移や中断リトライを試行",
+      "expectedResult": "正常フローが完了し、不正な状態遷移が安全に拒否される",
+      "executionMode": "ui-browser",
+      "status": "Pending",
+      "tester": "",
+      "executorType": "human",
+      "humanVerified": false,
+      "testedAt": "",
+      "actualResult": "",
+      "defectId": "BUG-102"
+    }
+  ]
+}

@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "runId": "RUN-20261210-v1-0-retest",
+  "label": "v1.0-retest",
+  "parentRunId": "RUN-20261210-v1-0-sit",
+  "lang": "ko",
+  "env": "Staging",
+  "buildVersion": "v1.0.1",
+  "createdAt": "2026-12-10T14:52:07.739Z",
+  "updatedAt": "2026-12-10T14:52:07.739Z",
+  "filters": {
+    "req": null,
+    "risk": null,
+    "fromFailed": "RUN-20261210-v1-0-sit"
+  },
+  "items": [
+    {
+      "tcId": "TC-REQ001-BIZ-002",
+      "reqId": "REQ-001",
+      "category": "BIZ",
+      "isRegression": true,
+      "impactScope": "REQ-002",
+      "risk": "P0",
+      "riskReason": "핵심 인수 조건 및 API/DB 계약 정합성 검증; 타 요구사항과 API/DB를 공유하므로 회귀 테스트 필요 (REQ-002)",
+      "title": "핵심 비즈니스 로직 및 API / DB 계약 정합성 검증 (비밀번호 5회 연속 오류 시 15분 계정 잠금 및 HTTP 423 반환)",
+      "sourceRef": "REQ-001-user-login/openapi.yaml#/api/v1/auth/login",
+      "preconditions": "DB에 기본 테스트 데이터가 준비됨 (users)",
+      "steps": "1. 유효한 요청 데이터로 API 호출\n2. HTTP 상태 코드 및 응답 스키마 확인\n3. DB 저장 결과 확인\nTarget: /api/v1/auth/login",
+      "expectedResult": "비밀번호 5회 연속 오류 시 15분 계정 잠금 및 HTTP 423 반환",
+      "executionMode": "api",
+      "status": "Pending",
+      "tester": "",
+      "executorType": "human",
+      "humanVerified": false,
+      "testedAt": "",
+      "actualResult": "",
+      "defectId": "BUG-101"
+    },
+    {
+      "tcId": "TC-REQ001-FLOW-001",
+      "reqId": "REQ-001",
+      "category": "FLOW",
+      "isRegression": true,
+      "impactScope": "REQ-002",
+      "risk": "P1",
+      "riskReason": "타 요구사항과 API/DB를 공유하므로 회귀 테스트 필요",
+      "title": "회원 로그인 및 인증 - E2E 주요 워크플로우 및 상태 전이 검증",
+      "sourceRef": "REQ-001-user-login/uml/sequence.puml",
+      "preconditions": "필요한 역할 계정 및 초기 상태 데이터 준비됨",
+      "steps": "1. UML 순서에 따라 주요 흐름 실행\n2. 비정상 상태 전이 시도",
+      "expectedResult": "정상 흐름은 완료되고 비정상 상태 전이는 차단됨",
+      "executionMode": "ui-browser",
+      "status": "Pending",
+      "tester": "",
+      "executorType": "human",
+      "humanVerified": false,
+      "testedAt": "",
+      "actualResult": "",
+      "defectId": "BUG-102"
+    }
+  ]
+}

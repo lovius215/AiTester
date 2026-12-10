@@ -9,8 +9,8 @@ const { spawnSync } = require('node:child_process');
 
 const { SUPPORTED_LANGS, readConfig } = require('../src/config');
 const { t } = require('../src/i18n');
-const { runInit } = require('../src/init');
-const { runGen, createTestRun, loadAllTestCases, loadAllTestRuns } = require('../src/cases');
+const { runInit, runConfigCommand } = require('../src/init');
+const { runGen, createTestRun, loadAllTestCases, loadAllTestRuns, parseTestCaseFile } = require('../src/cases');
 const { escapeCsvCell, exportHtml, runExport } = require('../src/exporter');
 const { runSync } = require('../src/sync');
 const { runDiff } = require('../src/diff');
@@ -709,7 +709,7 @@ test('20. runSelfCheck verifies packaged files (including docs/workflow.*.svg) w
     for (const f of ['package.json', 'readme.md', 'README.zh-TW.md', 'README.zh-CN.md', 'README.en.md', 'README.ja.md', 'README.ko.md']) {
       fs.copyFileSync(path.join(REPO_ROOT, f), path.join(tmp, f));
     }
-    assert.equal(packMeta.files.includes('docs/'), true);
+    assert.equal(packMeta.files.includes('docs/*.svg') || packMeta.files.includes('docs/'), true);
     const res = runSelfCheck(tmp);
     assert.equal(res.ok, true);
   } finally {
@@ -976,6 +976,377 @@ test('27. spec-bridge detects UI from srs UI section without wireframe.puml, fil
     assert.equal(parsed.command, 'commit');
     assert.equal(parsed.target, null);
     assert.equal(parsed.flags.m, '');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('28. parseTestCaseFile handles full-width colons, inline/numbered steps; runVerify catches empty fields, category mismatch, and path traversal sourceRef', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-qa-test-verify-hard-'));
+  try {
+    const specDir = createMockSaSpec(path.join(tmp, 'upstream-spec'));
+    const qaDir = path.join(tmp, 'qa-ws');
+    fs.mkdirSync(qaDir);
+    await runInit({ cwd: qaDir, flags: { lang: 'zh-TW', 'spec-dir': specDir } });
+
+    const goodMd = path.join(qaDir, 'qa', 'test-cases', 'REQ-001-user-login.md');
+    fs.writeFileSync(goodMd, `# REQ-001 會員登入 — Test Cases
+
+- **需求編號**：\`REQ-001\`
+- **Spec Hash**：\`000000000000\`
+
+## TC-REQ001-BIZ-001：Inline & numbered steps
+- **reqId**：REQ-001
+- **category**：BIZ
+- **risk**：P0
+- **riskReason**：Core login validation
+- **sourceRef**：\`REQ-001/srs.md\`
+- **executionMode**：api
+- **preconditions**：Baseline ready
+- **steps**：0. Prepare payload
+  1. Send login request
+  2) Check 200 OK
+- **expectedResult**：Returns token
+`, 'utf8');
+
+    const parsedGood = parseTestCaseFile(goodMd);
+    assert.equal(parsedGood.cases.length, 1);
+    assert.ok(parsedGood.cases[0].steps.includes('0. Prepare payload'));
+    assert.ok(parsedGood.cases[0].steps.includes('1. Send login request'));
+    assert.ok(parsedGood.cases[0].steps.includes('2) Check 200 OK'));
+
+    const passRes = await runVerify({ cwd: qaDir, flags: { json: true } });
+    assert.equal(passRes.ok, true);
+
+    // Now test directory sourceRef, path traversal, empty steps/expectedResult, and category mismatch
+    fs.writeFileSync(goodMd, `# REQ-001 會員登入 — Test Cases
+
+- **需求編號**: \`REQ-001\`
+
+## TC-REQ001-BIZ-001: Broken fields & directory sourceRef
+- **category**: UI
+- **risk**: P0
+- **sourceRef**: \`REQ-001-user-login\`
+- **executionMode**: bad-mode
+- **steps**:
+- **expectedResult**:
+
+## TC-REQ001-PERM-001: Path traversal sourceRef
+- **category**: PERM
+- **risk**: P0
+- **sourceRef**: \`../upstream-spec/project/index.md\`
+- **executionMode**: api
+- **steps**:
+  - Attempt escape
+- **expectedResult**: Blocked
+`, 'utf8');
+
+    const failRes = await runVerify({ cwd: qaDir, flags: { json: true } });
+    assert.equal(failRes.ok, false);
+    const types = new Set(failRes.issues.map((i) => i.type));
+    assert.equal(types.has('CATEGORY_MISMATCH'), true);
+    assert.equal(types.has('INVALID_EXECUTION_MODE'), true);
+    assert.equal(types.has('EMPTY_STEPS'), true);
+    assert.equal(types.has('EMPTY_EXPECTED_RESULT'), true);
+    assert.equal(failRes.issues.filter((i) => i.type === 'BROKEN_SOURCE_REF').length, 2);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('29. cases.js uses unified OpenAPI/DB extractors (4-space indent, quoted paths, ignores ## Overview, supports backticks)', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-qa-test-extractors-'));
+  try {
+    const proj = path.join(tmp, 'spec', 'project');
+    fs.mkdirSync(path.join(proj, 'REQ-020-orders'), { recursive: true });
+    fs.writeFileSync(path.join(proj, 'index.md'), '# Index\n', 'utf8');
+    fs.writeFileSync(path.join(proj, 'REQ-020-orders', 'srs.md'), '# REQ-020 Orders\n\n## 驗收條件\n- [x] Create order returns 201\n', 'utf8');
+    fs.writeFileSync(path.join(proj, 'REQ-020-orders', 'openapi.yaml'), `openapi: 3.0.3
+paths:
+    "/api/v2/orders":
+      post:
+        summary: Create order
+`, 'utf8');
+    fs.writeFileSync(path.join(proj, 'REQ-020-orders', 'db-schema.md'), `# DB Schema
+
+## Overview
+General notes
+
+## \`orders\`
+| id | UUID |
+`, 'utf8');
+
+    const qaDir = path.join(tmp, 'qa-ws');
+    fs.mkdirSync(qaDir);
+    await runInit({ cwd: qaDir, flags: { lang: 'en', 'spec-dir': path.join(tmp, 'spec') } });
+    await runGen({ cwd: qaDir, flags: { all: true } });
+
+    const [req20] = loadAllTestCases(qaDir);
+    const biz = req20.cases.find((c) => c.category === 'BIZ');
+    const edge = req20.cases.find((c) => c.category === 'EDGE');
+    assert.equal(biz.sourceRef, 'REQ-020-orders/openapi.yaml#/api/v2/orders');
+    assert.equal(edge.sourceRef, 'REQ-020-orders/db-schema.md#orders');
+    assert.equal(biz.preconditions.includes('Overview'), false);
+    assert.equal(biz.preconditions.includes('orders'), true);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('30. exportHtml guards stale localStorage via baseUpdatedAt, resets testedAt on Pending, aligns CSV export, and rejects invalid --format', async () => {
+  const html = exportHtml({
+    runId: 'RUN-EXP-30',
+    env: 'UAT',
+    buildVersion: 'v2.1',
+    updatedAt: '2026-12-10T10:00:00.000Z',
+    items: [
+      {
+        tcId: 'TC-REQ001-BIZ-001',
+        reqId: 'REQ-001',
+        category: 'BIZ',
+        isRegression: true,
+        impactScope: 'REQ-002',
+        risk: 'P0',
+        title: 'Case 30',
+        sourceRef: 'REQ-001/srs.md',
+        preconditions: 'Pre',
+        steps: 'Step',
+        expectedResult: 'Exp',
+        status: 'Pass',
+        tester: 'Alice',
+        testedAt: '2026-12-10T10:00:00.000Z'
+      }
+    ]
+  }, 'en');
+
+  assert.ok(html.includes('var PRINTABLE_ONLY = false;'));
+  assert.ok(html.includes('baseUpdatedAt: RUN_DATA.updatedAt || RUN_DATA.createdAt'));
+  assert.ok(html.includes('isStaleDraft'));
+  assert.ok(html.includes("it.testedAt = '';"));
+  assert.ok(html.includes("it.isRegression ? 'REG (' + (it.impactScope || 'impact') + ')' : 'No'"));
+
+  const m = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(m);
+  const tmpJs = path.join(os.tmpdir(), `sa-qa-inline30-${Date.now()}.js`);
+  try {
+    fs.writeFileSync(tmpJs, m[1], 'utf8');
+    const syn = spawnSync(process.execPath, ['--check', tmpJs], { encoding: 'utf8' });
+    assert.equal(syn.status, 0, syn.stderr);
+  } finally {
+    fs.rmSync(tmpJs, { force: true });
+  }
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-qa-test-badfmt-'));
+  try {
+    const specDir = createMockSaSpec(path.join(tmp, 'upstream-spec'));
+    const qaDir = path.join(tmp, 'qa-ws');
+    fs.mkdirSync(qaDir);
+    await runInit({ cwd: qaDir, flags: { lang: 'en', 'spec-dir': specDir } });
+    await runGen({ cwd: qaDir, flags: { all: true } });
+    const runRes = createTestRun({ cwd: qaDir, label: 'fmt-check' });
+    const badExp = runExport({ cwd: qaDir, target: runRes.runId, flags: { format: 'xlsx' } });
+    assert.equal(badExp.ok, false);
+    assert.equal(badExp.reason, 'invalid_format');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('31. runSync matches runId case-insensitively, blocks path traversal, supports Korean defect column, and protects newer/executed items during --merge', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-qa-test-sync31-'));
+  try {
+    const specDir = createMockSaSpec(path.join(tmp, 'upstream-spec'));
+    const qaDir = path.join(tmp, 'qa-ws');
+    fs.mkdirSync(qaDir);
+    await runInit({ cwd: qaDir, flags: { lang: 'ko', 'spec-dir': specDir } });
+    await runGen({ cwd: qaDir, flags: { all: true } });
+
+    const runRes = createTestRun({ cwd: qaDir, label: 'UpperCaseRun' });
+    const runId = runRes.runId;
+    const tc1 = runRes.runData.items[0].tcId;
+    const tc2 = runRes.runData.items[1].tcId;
+
+    // Path traversal runId in JSON must be rejected
+    const travJson = path.join(tmp, 'traversal.json');
+    fs.writeFileSync(travJson, JSON.stringify({ runId: '../../etc', items: [] }), 'utf8');
+    const travRes = runSync({ cwd: qaDir, fromPath: travJson });
+    assert.equal(travRes.ok, false);
+    assert.equal(travRes.reason, 'run_not_found');
+
+    // Case-insensitive runId + Korean defect header ('결함') in CSV
+    const koCsv = path.join(tmp, 'ko.csv');
+    fs.writeFileSync(koCsv, `TC-ID,상태,테스터,테스트 시간,결함\n${tc1},Pass,Alice,2026-12-10T12:00:00.000Z,\n${tc2},Fail,Alice,2026-12-10T12:05:00.000Z,BUG-KO-9\n`, 'utf8');
+    const syncKo = runSync({ cwd: qaDir, runId: runId.toLowerCase(), fromPath: koCsv });
+    assert.equal(syncKo.ok, true);
+    assert.equal(syncKo.runId, runId);
+
+    // --merge must reject untouched N/A snapshot (no testedAt) and older timestamp snapshot
+    const staleMergeJson = path.join(tmp, 'stale-merge.json');
+    fs.writeFileSync(staleMergeJson, JSON.stringify({
+      runId,
+      items: [
+        { tcId: tc1, status: 'N/A', tester: 'Bob' },
+        { tcId: tc2, status: 'Pass', tester: 'Bob', testedAt: '2026-12-10T09:00:00.000Z' }
+      ]
+    }), 'utf8');
+    const mergeRes = runSync({ cwd: qaDir, runId, fromPath: staleMergeJson, flags: { merge: true } });
+    assert.equal(mergeRes.ok, true);
+    assert.equal(mergeRes.updatedCount, 0);
+
+    const after = loadAllTestRuns(qaDir).find((r) => r.runId === runId);
+    assert.equal(after.items.find((i) => i.tcId === tc1).status, 'Pass');
+    assert.equal(after.items.find((i) => i.tcId === tc2).status, 'Fail');
+    assert.equal(after.items.find((i) => i.tcId === tc2).defectId, 'BUG-KO-9');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('32. config rejects invalid lang/format, CLI rejects missing flag values, upgrade detects corrupted config, and commit skips non-git workspace cleanly', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-qa-test-cli32-'));
+  try {
+    const specDir = createMockSaSpec(path.join(tmp, 'upstream-spec'));
+    const qaDir = path.join(tmp, 'qa-ws');
+    fs.mkdirSync(qaDir);
+    await runInit({ cwd: qaDir, flags: { lang: 'en', 'spec-dir': specDir } });
+
+    // Invalid lang and format should NOT fallback and overwrite valid config
+    const badLang = runConfigCommand({ cwd: qaDir, flags: { lang: 'fr-FR' } });
+    assert.equal(badLang.ok, false);
+    assert.equal(badLang.code, 'INVALID_LANG');
+    assert.equal(readConfig(qaDir).lang, 'en');
+
+    const badFmt = runConfigCommand({ cwd: qaDir, flags: { format: 'xlsx' } });
+    assert.equal(badFmt.ok, false);
+    assert.equal(badFmt.code, 'INVALID_FORMAT');
+
+    // Missing flag value in CLI should fail exit 1 cleanly
+    const missingVal = spawnSync(process.execPath, [BIN_PATH, 'run', '--req', '--no-export'], { cwd: qaDir, encoding: 'utf8' });
+    assert.equal(missingVal.status, 1);
+    assert.ok(missingVal.stderr.includes('Missing value for --req'));
+
+    // Corrupted .sa-qa.json should return corrupted_config in runUpgrade
+    fs.writeFileSync(path.join(qaDir, '.sa-qa.json'), '{ broken', 'utf8');
+    const upgRes = runUpgrade({ cwd: qaDir });
+    assert.equal(upgRes.ok, false);
+    assert.equal(upgRes.reason, 'corrupted_config');
+
+    // Non-git directory: runCommit fails cleanly without creating qa/index.md
+    const nonGit = path.join(tmp, 'non-git');
+    fs.mkdirSync(nonGit);
+    const commitRes = await runCommit({ cwd: nonGit, flags: { 'no-push': true } });
+    assert.equal(commitRes.ok, false);
+    assert.equal(commitRes.reason, 'not_git_repo');
+    assert.equal(fs.existsSync(path.join(nonGit, 'qa', 'index.md')), false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('33. edge polish: invalid run --format leaves no orphan dir, runInit validates flags, HTML guards stale N/A, zero-indent/blank steps parsed safely, and ..filename sourceRef allowed', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-qa-test-edge33-'));
+  try {
+    const specDir = createMockSaSpec(path.join(tmp, 'upstream-spec'));
+    fs.writeFileSync(path.join(specDir, 'project', 'REQ-001-user-login', '..notes.md'), '# Notes\n', 'utf8');
+
+    const badInitDir = path.join(tmp, 'bad-init');
+    fs.mkdirSync(badInitDir);
+    const badInitLang = await runInit({ cwd: badInitDir, flags: { lang: 'fr', 'spec-dir': specDir } });
+    assert.equal(badInitLang.ok, false);
+    assert.equal(badInitLang.code, 'INVALID_LANG');
+    assert.equal(fs.existsSync(path.join(badInitDir, '.sa-qa.json')), false);
+
+    const badInitFmt = await runInit({ cwd: badInitDir, flags: { lang: 'en', 'spec-dir': specDir, format: 'xlsx' } });
+    assert.equal(badInitFmt.ok, false);
+    assert.equal(badInitFmt.code, 'INVALID_FORMAT');
+
+    const qaDir = path.join(tmp, 'qa-ws');
+    fs.mkdirSync(qaDir);
+    await runInit({ cwd: qaDir, flags: { lang: 'en', 'spec-dir': specDir, format: 'html' } });
+    await runGen({ cwd: qaDir, flags: { all: true } });
+
+    // CLI `sa-qa run badfmt --format xlsx` must fail BEFORE creating any RUN-* dir
+    const badRunCli = spawnSync(process.execPath, [BIN_PATH, 'run', 'badfmt', '--format', 'xlsx'], { cwd: qaDir, encoding: 'utf8' });
+    assert.equal(badRunCli.status, 1);
+    assert.equal(loadAllTestRuns(qaDir).length, 0);
+
+    // 0-indent numbered steps, blank numbered step ignored, and `..notes.md` sourceRef valid
+    const casePath = path.join(qaDir, 'qa', 'test-cases', 'REQ-001-user-login.md');
+    fs.writeFileSync(casePath, `# REQ-001 Login — Test Cases
+
+- **REQ-ID**: \`REQ-001\`
+
+## TC-REQ001-BIZ-001: Zero-indent numbered steps
+- **category**: BIZ
+- **risk**: P0
+- **sourceRef**: \`REQ-001/..notes.md\`
+- **executionMode**: api
+- **steps**:
+1. First zero-indent step
+  2.   
+  3. Second real step
+- **expectedResult**: Succeeds
+`, 'utf8');
+
+    const parsed = parseTestCaseFile(casePath);
+    assert.equal(parsed.cases[0].steps, '1. First zero-indent step\n3. Second real step');
+    const verifyRes = await runVerify({ cwd: qaDir, flags: { json: true } });
+    assert.equal(verifyRes.ok, true);
+
+    // HTML includes guard against stale untouched N/A & script passes node --check
+    const html = exportHtml({ runId: 'RUN-33', env: 'Staging', buildVersion: 'v1', items: [] }, 'en');
+    assert.ok(html.includes("!(s.status === 'N/A' && !s.testedAt)"));
+    const m = html.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(m);
+    const tmpJs = path.join(tmp, 'inline-33.js');
+    fs.writeFileSync(tmpJs, m[1], 'utf8');
+    const syn = spawnSync(process.execPath, ['--check', tmpJs], { encoding: 'utf8' });
+    assert.equal(syn.status, 0, syn.stderr);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('34. exportHtml strips internal dirPath from RUN_DATA and runInit fails fast on invalid --format before prompting', async () => {
+  const html = exportHtml({
+    runId: 'RUN-PRIVACY-34',
+    dirPath: '/Users/secret-dev/workspace/qa/test-runs/RUN-PRIVACY-34',
+    env: 'Staging',
+    buildVersion: 'v1.0.0',
+    items: []
+  }, 'en');
+  assert.equal(html.includes('/Users/secret-dev'), false);
+  assert.equal(html.includes('"dirPath"'), false);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-qa-test-34-'));
+  try {
+    const specDir = createMockSaSpec(path.join(tmp, 'upstream-spec'));
+    const qaDir = path.join(tmp, 'qa-ws');
+    fs.mkdirSync(qaDir);
+    await runInit({ cwd: qaDir, flags: { lang: 'en', 'spec-dir': specDir, format: 'html' } });
+    await runGen({ cwd: qaDir, flags: { all: true } });
+    const runRes = createTestRun({ cwd: qaDir, label: 'privacy' });
+    const expRes = runExport({ cwd: qaDir, target: runRes.runId, flags: { format: 'html' } });
+    assert.equal(expRes.ok, true);
+    const exportedHtml = fs.readFileSync(expRes.outputs[0].path, 'utf8');
+    assert.equal(exportedHtml.includes(qaDir), false);
+    assert.equal(exportedHtml.includes('"dirPath"'), false);
+
+    // Fail-fast --format check before prompting for specDir
+    const initDir = path.join(tmp, 'fail-fast');
+    fs.mkdirSync(initDir);
+    let promptCalls = 0;
+    const badInit = await runInit({
+      cwd: initDir,
+      flags: { lang: 'en', format: 'xlsx' },
+      promptFn: async () => {
+        promptCalls++;
+        return specDir;
+      }
+    });
+    assert.equal(badInit.ok, false);
+    assert.equal(badInit.code, 'INVALID_FORMAT');
+    assert.equal(promptCalls, 0);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

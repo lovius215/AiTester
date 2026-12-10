@@ -13,6 +13,7 @@ const {
   RISK_LEVELS,
   RUN_STATUSES,
   EXECUTOR_TYPES,
+  EXECUTION_MODES,
   CONFIG_FILE,
   readConfig
 } = require('./config');
@@ -61,13 +62,22 @@ function listMarkdownFiles(dirPath) {
   return files;
 }
 
+function isSafeExistingFile(baseDir, candidatePath) {
+  if (!baseDir || !candidatePath) return false;
+  const resolvedBase = path.resolve(baseDir);
+  const resolvedTarget = path.resolve(candidatePath);
+  const rel = path.relative(resolvedBase, resolvedTarget);
+  if (!rel || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) return false;
+  return fs.existsSync(resolvedTarget) && fs.statSync(resolvedTarget).isFile();
+}
+
 function validateSourceRef(sourceRef, specCheck) {
   if (!sourceRef) return false;
   const rawPath = String(sourceRef).split('#')[0].trim();
   if (!rawPath) return false;
 
   const direct = path.join(specCheck.projectDir, rawPath);
-  if (fs.existsSync(direct)) return true;
+  if (isSafeExistingFile(specCheck.projectDir, direct)) return true;
 
   // Allow REQ-001/srs.md shorthand resolving to REQ-001-slug/srs.md
   const parts = rawPath.split('/');
@@ -77,7 +87,7 @@ function validateSourceRef(sourceRef, specCheck) {
     const matchedReq = specCheck.reqs.find(
       (r) => r.id.toUpperCase() === reqPrefix || r.dirName.toUpperCase() === reqPrefix
     );
-    if (matchedReq && fs.existsSync(path.join(matchedReq.dirPath, rest))) {
+    if (matchedReq && isSafeExistingFile(matchedReq.dirPath, path.join(matchedReq.dirPath, rest))) {
       return true;
     }
   }
@@ -187,8 +197,25 @@ async function runVerify({ cwd = process.cwd(), flags = {}, promptFn = null } = 
       if (!TEST_CATEGORIES.includes(c.category)) {
         issues.push({ type: 'INVALID_CATEGORY', file: rel, detail: `${c.tcId}: ${c.category}` });
       }
+      const idCatMatch = String(c.tcId || '').match(/^TC-[A-Z0-9]+-(UI|BIZ|FLOW|EDGE|PERM)-\d{3,}$/);
+      if (idCatMatch && idCatMatch[1] !== c.category) {
+        issues.push({
+          type: 'CATEGORY_MISMATCH',
+          file: rel,
+          detail: `${c.tcId} category "${c.category}" does not match TC-ID category "${idCatMatch[1]}"`
+        });
+      }
       if (!RISK_LEVELS.includes(c.risk)) {
         issues.push({ type: 'INVALID_RISK', file: rel, detail: `${c.tcId}: ${c.risk}` });
+      }
+      if (!EXECUTION_MODES.includes(c.executionMode)) {
+        issues.push({ type: 'INVALID_EXECUTION_MODE', file: rel, detail: `${c.tcId}: ${c.executionMode}` });
+      }
+      if (!String(c.steps || '').trim()) {
+        issues.push({ type: 'EMPTY_STEPS', file: rel, detail: `${c.tcId} has empty steps` });
+      }
+      if (!String(c.expectedResult || '').trim()) {
+        issues.push({ type: 'EMPTY_EXPECTED_RESULT', file: rel, detail: `${c.tcId} has empty expectedResult` });
       }
       if (!c.sourceRef) {
         issues.push({ type: 'MISSING_SOURCE_REF', file: rel, detail: c.tcId });

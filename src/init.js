@@ -15,7 +15,7 @@ const {
   readConfig,
   writeConfig
 } = require('./config');
-const { normalizeLang, t, getLangPack } = require('./i18n');
+const { parseStrictLang, normalizeLang, t, getLangPack } = require('./i18n');
 const { resolveSpecDir, toStoredSpecDir, validateSpecDir } = require('./spec-bridge');
 const { ensureGitInit } = require('./git');
 
@@ -185,8 +185,29 @@ async function runInit({
   const askFn = typeof promptFn === 'function' ? promptFn : defaultPromptFn;
   const existingCfg = readConfig(cwd);
 
-  let lang = flags.lang ? normalizeLang(flags.lang) : (existingCfg.exists ? existingCfg.lang : DEFAULT_LANG);
-  if (!flags.lang && canAsk) {
+  let lang;
+  if (flags.lang !== undefined) {
+    const strictLang = parseStrictLang(flags.lang);
+    if (!strictLang) {
+      console.error(`Unsupported language: "${flags.lang}". Supported: ${SUPPORTED_LANGS.join(', ')}`);
+      return { ok: false, code: 'INVALID_LANG', value: flags.lang };
+    }
+    lang = strictLang;
+  } else {
+    lang = existingCfg.exists ? existingCfg.lang : DEFAULT_LANG;
+  }
+
+  let prevalidatedFormat = null;
+  if (flags.format !== undefined) {
+    const fmt = String(flags.format).toLowerCase();
+    if (!EXPORT_FORMATS.includes(fmt)) {
+      console.error(`Unsupported export format: "${flags.format}". Supported: ${EXPORT_FORMATS.join(', ')}`);
+      return { ok: false, code: 'INVALID_FORMAT', value: flags.format };
+    }
+    prevalidatedFormat = fmt;
+  }
+
+  if (flags.lang === undefined && canAsk) {
     const ans = await askFn(t(lang, 'askLangPrompt'));
     lang = parseLangChoice(ans);
   }
@@ -221,10 +242,10 @@ async function runInit({
     specDirRaw = toStoredSpecDir(cwd, specValidation.specRoot);
   }
 
-  let defaultExport = flags.format && EXPORT_FORMATS.includes(String(flags.format).toLowerCase())
-    ? String(flags.format).toLowerCase()
+  let defaultExport = prevalidatedFormat !== null
+    ? prevalidatedFormat
     : (existingCfg.exists ? existingCfg.defaultExport : DEFAULT_EXPORT);
-  if (!flags.format && canAsk) {
+  if (flags.format === undefined && canAsk) {
     const ans = await askFn(t(lang, 'askExportPrompt'));
     defaultExport = parseExportChoice(ans);
   }
@@ -290,13 +311,23 @@ function runConfigCommand({ cwd = process.cwd(), flags = {} } = {}) {
   let lang = cfg.lang;
   const updates = {};
 
-  if (flags.lang) {
-    lang = normalizeLang(flags.lang);
+  if (flags.lang !== undefined) {
+    const strictLang = parseStrictLang(flags.lang);
+    if (!strictLang) {
+      console.error(`Unsupported language: "${flags.lang}". Supported: ${SUPPORTED_LANGS.join(', ')}`);
+      return { ok: false, code: 'INVALID_LANG', value: flags.lang };
+    }
+    lang = strictLang;
     updates.lang = lang;
   }
 
-  if (flags.format && EXPORT_FORMATS.includes(String(flags.format).toLowerCase())) {
-    updates.defaultExport = String(flags.format).toLowerCase();
+  if (flags.format !== undefined) {
+    const fmt = String(flags.format).toLowerCase();
+    if (!EXPORT_FORMATS.includes(fmt)) {
+      console.error(`Unsupported export format: "${flags.format}". Supported: ${EXPORT_FORMATS.join(', ')}`);
+      return { ok: false, code: 'INVALID_FORMAT', value: flags.format };
+    }
+    updates.defaultExport = fmt;
   }
 
   const rawSpec = flags['spec-dir'] || flags.specDir;
@@ -313,6 +344,9 @@ function runConfigCommand({ cwd = process.cwd(), flags = {} } = {}) {
 
   const next = writeConfig(cwd, updates);
   fs.writeFileSync(path.join(cwd, 'AGENTS.md'), renderWorkspaceAgentsMd(next.lang, next.specDir), 'utf8');
+  if (updates.lang || updates.defaultExport) {
+    console.log(`✅ Updated config: lang=${next.lang}, defaultExport=${next.defaultExport}`);
+  }
   return { ok: true, config: next };
 }
 

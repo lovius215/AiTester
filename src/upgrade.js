@@ -11,6 +11,11 @@ function runUpgrade({ cwd = process.cwd(), flags = {} } = {}) {
   const lang = cfg.lang;
   const dryRun = Boolean(flags['dry-run']);
 
+  if (cfg.corrupted) {
+    console.error('Corrupted .sa-qa.json. Fix JSON syntax before running `sa-qa upgrade`.');
+    return { ok: false, reason: 'corrupted_config' };
+  }
+
   if (!cfg.exists) {
     console.error('Workspace is not initialized (.sa-qa.json not found). Run `sa-qa init` first.');
     return { ok: false, reason: 'not_initialized' };

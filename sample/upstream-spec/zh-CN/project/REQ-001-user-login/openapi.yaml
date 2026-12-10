@@ -1,0 +1,5 @@
+openapi: 3.0.3
+paths:
+  /api/v1/auth/login:
+    post:
+      summary: Login

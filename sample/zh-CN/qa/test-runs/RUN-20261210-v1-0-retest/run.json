@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "runId": "RUN-20261210-v1-0-retest",
+  "label": "v1.0-retest",
+  "parentRunId": "RUN-20261210-v1-0-sit",
+  "lang": "zh-CN",
+  "env": "Staging",
+  "buildVersion": "v1.0.1",
+  "createdAt": "2026-12-10T14:52:05.280Z",
+  "updatedAt": "2026-12-10T14:52:05.280Z",
+  "filters": {
+    "req": null,
+    "risk": null,
+    "fromFailed": "RUN-20261210-v1-0-sit"
+  },
+  "items": [
+    {
+      "tcId": "TC-REQ001-BIZ-002",
+      "reqId": "REQ-001",
+      "category": "BIZ",
+      "isRegression": true,
+      "impactScope": "REQ-002",
+      "risk": "P0",
+      "riskReason": "核心功能流程与 API/DB 数据正确性验证; 与既有需求共享 API/DB 关联，需回归验证 (REQ-002)",
+      "title": "验证核心业务逻辑与 API / DB 契约一致性 (错误密码连续 5 次锁定账号 15 分钟并返回 HTTP 423)",
+      "sourceRef": "REQ-001-user-login/openapi.yaml#/api/v1/auth/login",
+      "preconditions": "数据库已初始化且目标测试数据已准备 (users)",
+      "steps": "1. 准备合法请求数据调用对应 API\n2. 检查 HTTP 状态码与 Payload\n3. 检查数据库写入结果\nTarget: /api/v1/auth/login",
+      "expectedResult": "错误密码连续 5 次锁定账号 15 分钟并返回 HTTP 423",
+      "executionMode": "api",
+      "status": "Pending",
+      "tester": "",
+      "executorType": "human",
+      "humanVerified": false,
+      "testedAt": "",
+      "actualResult": "",
+      "defectId": "BUG-101"
+    },
+    {
+      "tcId": "TC-REQ001-FLOW-001",
+      "reqId": "REQ-001",
+      "category": "FLOW",
+      "isRegression": true,
+      "impactScope": "REQ-002",
+      "risk": "P1",
+      "riskReason": "与既有需求共享 API/DB 关联，需回归验证",
+      "title": "会员登录与认证 - 验证端到端主流程与状态流转顺序",
+      "sourceRef": "REQ-001-user-login/uml/sequence.puml",
+      "preconditions": "已具备前置角色账号与初始状态数据",
+      "steps": "1. 按 UML 时序/状态图依次执行主流程\n2. 尝试非法状态流转",
+      "expectedResult": "主流程成功完成，非法状态流转被安全拦截",
+      "executionMode": "ui-browser",
+      "status": "Pending",
+      "tester": "",
+      "executorType": "human",
+      "humanVerified": false,
+      "testedAt": "",
+      "actualResult": "",
+      "defectId": "BUG-102"
+    }
+  ]
+}

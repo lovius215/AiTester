@@ -68,7 +68,8 @@ function exportMd(runData, lang = 'zh-TW') {
 function exportHtml(runData, lang = 'zh-TW', { printableOnly = false } = {}) {
   const lp = getLangPack(lang);
   const ui = lp.htmlUi;
-  const safeDataJson = JSON.stringify(runData).replace(/<\//g, '<\\/');
+  const { dirPath: _omitDirPath, ...publicRunData } = runData || {};
+  const safeDataJson = JSON.stringify(publicRunData).replace(/<\//g, '<\\/');
   const safeLangJson = JSON.stringify({
     lang,
     ui,
@@ -225,40 +226,52 @@ function exportHtml(runData, lang = 'zh-TW', { printableOnly = false } = {}) {
 (function() {
   var RUN_DATA = ${safeDataJson};
   var I18N = ${safeLangJson};
+  var PRINTABLE_ONLY = ${printableOnly ? 'true' : 'false'};
   var STORAGE_KEY = 'sa-qa-run-' + RUN_DATA.runId;
   var STATUSES = ['Pending', 'Pass', 'Fail', 'Blocked', 'N/A'];
 
-  try {
-    var saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      var parsed = JSON.parse(saved);
-      if (parsed && Array.isArray(parsed.items)) {
-        var byId = {};
-        parsed.items.forEach(function(it) { byId[it.tcId] = it; });
-        RUN_DATA.items.forEach(function(it) {
-          var s = byId[it.tcId];
-          if (s) {
-            if (s.status !== undefined) it.status = s.status;
-            if (s.tester !== undefined) it.tester = s.tester;
-            if (s.testedAt !== undefined) it.testedAt = s.testedAt;
-            if (s.actualResult !== undefined) it.actualResult = s.actualResult;
-            if (s.defectId !== undefined) it.defectId = s.defectId;
-            if (s.executorType !== undefined) it.executorType = s.executorType;
-            if (typeof s.humanVerified === 'boolean') it.humanVerified = s.humanVerified;
-          }
-        });
+  if (!PRINTABLE_ONLY) {
+    try {
+      var saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        var parsed = JSON.parse(saved);
+        var runStamp = RUN_DATA.updatedAt || RUN_DATA.createdAt || '';
+        var savedBase = parsed && parsed.baseUpdatedAt ? parsed.baseUpdatedAt : '';
+        var isStaleDraft = Boolean(runStamp && savedBase && (Date.parse(runStamp) || 0) > (Date.parse(savedBase) || 0));
+        if (parsed && Array.isArray(parsed.items)) {
+          var byId = {};
+          parsed.items.forEach(function(it) { byId[it.tcId] = it; });
+          RUN_DATA.items.forEach(function(it) {
+            var s = byId[it.tcId];
+            if (s) {
+              var allowRestore = !isStaleDraft || (
+                Boolean(s.status && s.status !== 'Pending' && !(s.status === 'N/A' && !s.testedAt)) &&
+                (it.status === 'Pending' || (Date.parse(s.testedAt || '') || 0) > (Date.parse(it.testedAt || '') || 0))
+              );
+              if (allowRestore) {
+                if (s.status !== undefined) it.status = s.status;
+                if (s.tester !== undefined) it.tester = s.tester;
+                if (s.testedAt !== undefined) it.testedAt = s.testedAt;
+                if (s.actualResult !== undefined) it.actualResult = s.actualResult;
+                if (s.defectId !== undefined) it.defectId = s.defectId;
+                if (s.executorType !== undefined) it.executorType = s.executorType;
+                if (typeof s.humanVerified === 'boolean') it.humanVerified = s.humanVerified;
+              }
+            }
+          });
+        }
+        if (parsed && parsed.globalTester !== undefined) {
+          document.getElementById('globalTester').value = parsed.globalTester;
+        }
+        if (!isStaleDraft && parsed && parsed.envBuild !== undefined) {
+          document.getElementById('envInput').value = parsed.envBuild;
+        }
+        if (parsed && typeof parsed.compactMode === 'boolean') {
+          document.getElementById('fCompactMode').checked = parsed.compactMode;
+        }
       }
-      if (parsed && parsed.globalTester !== undefined) {
-        document.getElementById('globalTester').value = parsed.globalTester;
-      }
-      if (parsed && parsed.envBuild !== undefined) {
-        document.getElementById('envInput').value = parsed.envBuild;
-      }
-      if (parsed && typeof parsed.compactMode === 'boolean') {
-        document.getElementById('fCompactMode').checked = parsed.compactMode;
-      }
-    }
-  } catch (e) {}
+    } catch (e) {}
+  }
 
   if (!document.getElementById('globalTester').value) {
     for (var ti = 0; ti < RUN_DATA.items.length; ti++) {
@@ -270,9 +283,11 @@ function exportHtml(runData, lang = 'zh-TW', { printableOnly = false } = {}) {
   }
 
   function saveLocal() {
+    if (PRINTABLE_ONLY) return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         runId: RUN_DATA.runId,
+        baseUpdatedAt: RUN_DATA.updatedAt || RUN_DATA.createdAt || '',
         globalTester: document.getElementById('globalTester').value,
         envBuild: document.getElementById('envInput').value,
         compactMode: document.getElementById('fCompactMode').checked,
@@ -565,19 +580,20 @@ function exportHtml(runData, lang = 'zh-TW', { printableOnly = false } = {}) {
         b.addEventListener('click', function() {
           it.status = s;
           var gTester = document.getElementById('globalTester').value.trim();
-          if (!it.tester && gTester) {
-            it.tester = gTester;
-            tIn.value = gTester;
-          }
           it.executorType = 'human';
           if (s !== 'Pending') {
+            if (!it.tester && gTester) {
+              it.tester = gTester;
+              tIn.value = gTester;
+            }
             it.humanVerified = true;
             hvIn.checked = true;
+            it.testedAt = new Date().toISOString();
           } else {
             it.humanVerified = false;
             hvIn.checked = false;
+            it.testedAt = '';
           }
-          it.testedAt = new Date().toISOString();
           tsIn.value = it.testedAt;
           var isExp = card.classList.contains('expanded');
           card.className = 'case-card st-' + s.replace('/', '') + (isExp ? ' expanded' : '');
@@ -678,11 +694,12 @@ function exportHtml(runData, lang = 'zh-TW', { printableOnly = false } = {}) {
         return /[",\\r\\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
       }
       var lines = [I18N.csvHeaders.map(csvEsc).join(',')];
+      var gTesterVal = document.getElementById('globalTester').value.trim();
       RUN_DATA.items.forEach(function(it) {
         lines.push([
-          it.tcId, it.reqId, it.category, it.isRegression ? 'REG' : 'No', it.risk, it.riskReason || '',
+          it.tcId, it.reqId, it.category, it.isRegression ? 'REG (' + (it.impactScope || 'impact') + ')' : 'No', it.risk, it.riskReason || '',
           it.title, it.sourceRef, it.preconditions, String(it.steps || '').replace(/\\r?\\n/g, ' | '),
-          it.expectedResult, it.executionMode || 'manual', it.status, it.tester || '',
+          it.expectedResult, it.executionMode || 'manual', it.status, it.tester || (it.status !== 'Pending' ? gTesterVal : ''),
           it.executorType || 'human', it.humanVerified ? 'Yes' : 'No', it.testedAt || '',
           document.getElementById('envInput').value, it.actualResult || '', it.defectId || ''
         ].map(csvEsc).join(','));
@@ -861,6 +878,10 @@ function runExport({ cwd = process.cwd(), target = null, flags = {} } = {}) {
 
   const { runData, lang } = resolved;
   const rawFmt = String(flags.format || cfg.defaultExport || 'html').toLowerCase();
+  if (flags.format && rawFmt !== 'all' && !EXPORT_FORMATS.includes(rawFmt)) {
+    console.error(`Invalid export format: ${flags.format}. Supported: ${EXPORT_FORMATS.join(', ')}, all`);
+    return { ok: false, reason: 'invalid_format', format: flags.format };
+  }
   const formats = rawFmt === 'all' ? [...EXPORT_FORMATS] : [EXPORT_FORMATS.includes(rawFmt) ? rawFmt : 'html'];
 
   const defaultDir = resolved.kind === 'run'

@@ -1,6 +1,6 @@
 'use strict';
 
-const { PACKAGE_NAME, CLI_NAME, VERSION, readConfig } = require('./config');
+const { PACKAGE_NAME, CLI_NAME, VERSION, EXPORT_FORMATS, readConfig } = require('./config');
 const { runInit, runConfigCommand } = require('./init');
 const { runGen, createTestRun } = require('./cases');
 const { runExport } = require('./exporter');
@@ -32,6 +32,7 @@ const VALUE_FLAGS = new Set([
 function parseArgs(argv) {
   const positionals = [];
   const flags = {};
+  const missingValueFlags = [];
 
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
@@ -59,8 +60,13 @@ function parseArgs(argv) {
         flags[k] = v;
       } else {
         const k = token.slice(2);
-        if (VALUE_FLAGS.has(k) && i + 1 < argv.length && !argv[i + 1].startsWith('--')) {
-          flags[k] = argv[++i];
+        if (VALUE_FLAGS.has(k)) {
+          if (i + 1 < argv.length && !argv[i + 1].startsWith('-')) {
+            flags[k] = argv[++i];
+          } else {
+            flags[k] = '';
+            missingValueFlags.push(k);
+          }
         } else {
           flags[k] = true;
         }
@@ -74,7 +80,8 @@ function parseArgs(argv) {
     command: positionals[0] || 'help',
     target: positionals[1] || null,
     rest: positionals.slice(2),
-    flags
+    flags,
+    missingValueFlags
   };
 }
 
@@ -102,7 +109,7 @@ Usage:
 }
 
 async function main(argv = process.argv.slice(2)) {
-  const { command, target, flags } = parseArgs(argv);
+  const { command, target, flags, missingValueFlags } = parseArgs(argv);
 
   if (flags.version || command === 'version') {
     console.log(VERSION);
@@ -112,6 +119,11 @@ async function main(argv = process.argv.slice(2)) {
   if (flags.help || command === 'help') {
     printHelp();
     return 0;
+  }
+
+  if (missingValueFlags.length > 0) {
+    console.error(`Missing value for --${missingValueFlags[0]}`);
+    return 1;
   }
 
   switch (command) {
@@ -129,6 +141,13 @@ async function main(argv = process.argv.slice(2)) {
       return 0;
     }
     case 'run': {
+      if (flags.format && !flags['no-export']) {
+        const rawFmt = String(flags.format).toLowerCase();
+        if (rawFmt !== 'all' && !EXPORT_FORMATS.includes(rawFmt)) {
+          console.error(`Invalid export format: ${flags.format}. Supported: ${EXPORT_FORMATS.join(', ')}, all`);
+          return 1;
+        }
+      }
       const cfg = readConfig(process.cwd());
       const res = createTestRun({
         label: target || flags.label || 'manual',

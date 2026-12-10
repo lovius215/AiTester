@@ -119,23 +119,42 @@ function detectHasUi(reqDir, handoffContent, files, srsContent = '') {
   return false;
 }
 
+function extractEndpointsFromOpenApi(openapiText) {
+  const matches = String(openapiText || '').match(/^\s{2,}['"]?(\/[^\s:'"]+)['"]?\s*:/gm) || [];
+  const seen = new Set();
+  for (const m of matches) {
+    const cleaned = m.trim().replace(/:$/, '').trim().replace(/^['"]|['"]$/g, '');
+    if (cleaned && !seen.has(cleaned)) {
+      seen.add(cleaned);
+    }
+  }
+  return Array.from(seen);
+}
+
+function extractTablesFromDbSchema(dbText) {
+  const matches = String(dbText || '').match(/^##\s+`?([a-zA-Z][a-zA-Z0-9_]*)`?\s*$/gm) || [];
+  const seen = new Set();
+  for (const m of matches) {
+    const name = m.replace(/^##\s+/, '').replace(/`/g, '').trim();
+    if (name && !NON_TABLE_HEADINGS.has(name.toLowerCase()) && !seen.has(name)) {
+      seen.add(name);
+    }
+  }
+  return Array.from(seen);
+}
+
 function extractEntitiesForImpact(reqDir, files) {
   const entities = new Set();
   if (files.includes('openapi.yaml')) {
     const api = fs.readFileSync(path.join(reqDir, 'openapi.yaml'), 'utf8');
-    const pathMatches = api.match(/^\s{2}(\/[^\s:]+):/gm) || [];
-    for (const m of pathMatches) {
-      entities.add(`api:${m.trim().replace(/:$/, '')}`);
+    for (const ep of extractEndpointsFromOpenApi(api)) {
+      entities.add(`api:${ep}`);
     }
   }
   if (files.includes('db-schema.md')) {
     const db = fs.readFileSync(path.join(reqDir, 'db-schema.md'), 'utf8');
-    const tblMatches = db.match(/^##\s+`?[a-zA-Z][a-zA-Z0-9_]*`?\s*$/gm) || [];
-    for (const m of tblMatches) {
-      const name = m.replace(/^##\s+/, '').replace(/`/g, '').trim();
-      if (name && !NON_TABLE_HEADINGS.has(name.toLowerCase())) {
-        entities.add(`db:${name}`);
-      }
+    for (const tbl of extractTablesFromDbSchema(db)) {
+      entities.add(`db:${tbl}`);
     }
   }
   return entities;
@@ -325,6 +344,9 @@ async function ensureValidSpecDir({
 }
 
 module.exports = {
+  NON_TABLE_HEADINGS,
+  extractEndpointsFromOpenApi,
+  extractTablesFromDbSchema,
   resolveSpecDir,
   toStoredSpecDir,
   detectUpstreamLang,

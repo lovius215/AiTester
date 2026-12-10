@@ -141,7 +141,7 @@ function parseResultsFromFile(fromPath) {
   const idxVerified = findCol([/Human Verified/i, /人工覆核/, /人工复核/, /人手確認/, /수동 검증/], 15);
   const idxTestedAt = findCol([/Tested At/i, /測試時間/, /测试时间/, /テスト日時/, /테스트 시간/], 16);
   const idxActual = findCol([/Actual/i, /實際結果/, /实际结果/, /実績/, /실제 결과/], 18);
-  const idxDefect = findCol([/Defect/i, /關聯缺陷/, /关联缺陷/, /不具合/], 19);
+  const idxDefect = findCol([/Defect/i, /關聯缺陷/, /关联缺陷/, /不具合/, /결함/], 19);
 
   if (idxTc < 0) {
     return { ok: true, meta: { runId: '', env: '', buildVersion: '' }, items: [] };
@@ -197,16 +197,26 @@ function runSync({ cwd = process.cwd(), runId = null, fromPath = null, flags = {
     return { ok: false, reason: parsed.reason, error: parsed.error };
   }
 
+  const runs = loadAllTestRuns(cwd);
   let resolvedRunId = runId;
+  let matchedRun = null;
+
   if (!resolvedRunId && parsed.meta.runId) {
     resolvedRunId = parsed.meta.runId;
-  } else if (resolvedRunId && String(resolvedRunId).toLowerCase() === 'latest') {
-    const runs = loadAllTestRuns(cwd);
+  }
+
+  if (resolvedRunId && String(resolvedRunId).toLowerCase() === 'latest') {
     if (runs.length === 0) {
       console.error('No test runs found in qa/test-runs/.');
       return { ok: false, reason: 'run_not_found', runId: 'latest' };
     }
-    resolvedRunId = runs[runs.length - 1].runId;
+    matchedRun = runs[runs.length - 1];
+    resolvedRunId = matchedRun.runId;
+  } else if (resolvedRunId) {
+    matchedRun = runs.find((r) => String(r.runId || '').toUpperCase() === String(resolvedRunId).toUpperCase()) || null;
+    if (matchedRun) {
+      resolvedRunId = matchedRun.runId;
+    }
   }
 
   if (!resolvedRunId) {
@@ -224,7 +234,15 @@ function runSync({ cwd = process.cwd(), runId = null, fromPath = null, flags = {
     };
   }
 
-  const runDir = path.join(cwd, 'qa', 'test-runs', resolvedRunId);
+  let runDir = matchedRun ? matchedRun.dirPath : '';
+  if (!runDir) {
+    const isSafeRunDirName = /^[a-zA-Z0-9._-]+$/.test(resolvedRunId) && resolvedRunId !== '.' && resolvedRunId !== '..';
+    if (!isSafeRunDirName) {
+      console.error(`Test run not found: ${resolvedRunId}`);
+      return { ok: false, reason: 'run_not_found', runId: resolvedRunId };
+    }
+    runDir = path.join(cwd, 'qa', 'test-runs', resolvedRunId);
+  }
   const runJsonPath = path.join(runDir, 'run.json');
   if (!fs.existsSync(runJsonPath)) {
     console.error(`Test run not found: ${resolvedRunId}`);
@@ -259,10 +277,20 @@ function runSync({ cwd = process.cwd(), runId = null, fromPath = null, flags = {
     const patch = byId.get(item.tcId);
     if (!patch) continue;
 
-    // In --merge mode, an untouched Pending record must never overwrite any field of an already-executed item
-    if (isMerge && patch.status !== undefined && patch.status !== '') {
-      const incomingNorm = normalizeRunStatus(patch.status);
+    // In --merge mode, protect already-executed items from untouched Pending/N/A snapshots or older timestamps
+    if (isMerge) {
+      const incomingNorm = (patch.status !== undefined && patch.status !== '')
+        ? normalizeRunStatus(patch.status)
+        : '';
       if (incomingNorm === 'Pending' && item.status !== 'Pending') {
+        continue;
+      }
+      if (incomingNorm === 'N/A' && !patch.testedAt && item.status !== 'Pending' && item.status !== 'N/A') {
+        continue;
+      }
+      const existingTs = item.testedAt ? Date.parse(item.testedAt) : Number.NaN;
+      const incomingTs = patch.testedAt ? Date.parse(patch.testedAt) : Number.NaN;
+      if (!Number.isNaN(existingTs) && !Number.isNaN(incomingTs) && incomingTs < existingTs) {
         continue;
       }
     }

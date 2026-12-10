@@ -1,0 +1,36 @@
+{
+  "runId": "RUN-20261210-v1-0-sit",
+  "env": "Staging",
+  "buildVersion": "v1.0.0",
+  "items": [
+    {
+      "tcId": "TC-REQ001-BIZ-001",
+      "status": "Pass",
+      "tester": "Alice",
+      "executorType": "human",
+      "humanVerified": true,
+      "testedAt": "2026-12-10T10:00:00.000Z",
+      "actualResult": "HTTP 200 & JWT accessToken issued"
+    },
+    {
+      "tcId": "TC-REQ001-BIZ-002",
+      "status": "Fail",
+      "tester": "Alice",
+      "executorType": "human",
+      "humanVerified": true,
+      "testedAt": "2026-12-10T10:05:00.000Z",
+      "actualResult": "Returned HTTP 500 instead of 423 after 5 failed attempts",
+      "defectId": "BUG-101"
+    },
+    {
+      "tcId": "TC-REQ001-FLOW-001",
+      "status": "Blocked",
+      "tester": "Alice",
+      "executorType": "human",
+      "humanVerified": true,
+      "testedAt": "2026-12-10T10:10:00.000Z",
+      "actualResult": "Staging SMTP test service is currently down",
+      "defectId": "BUG-102"
+    }
+  ]
+}

@@ -2,9 +2,10 @@
 
 const { DEFAULT_LANG, SUPPORTED_LANGS } = require('./config');
 
-function normalizeLang(input) {
-  if (!input) return DEFAULT_LANG;
+function parseStrictLang(input) {
+  if (!input) return null;
   const raw = String(input).trim();
+  if (!raw) return null;
   if (SUPPORTED_LANGS.includes(raw)) return raw;
   const low = raw.toLowerCase();
   if (low === 'zh-tw' || low === 'zhtw' || low === 'tw' || low.includes('繁體')) return 'zh-TW';
@@ -12,7 +13,11 @@ function normalizeLang(input) {
   if (low === 'en' || low.startsWith('en-')) return 'en';
   if (low === 'ja' || low === 'jp' || low.startsWith('ja-')) return 'ja';
   if (low === 'ko' || low === 'kr' || low.startsWith('ko-')) return 'ko';
-  return DEFAULT_LANG;
+  return null;
+}
+
+function normalizeLang(input) {
+  return parseStrictLang(input) || DEFAULT_LANG;
 }
 
 const LANG_PACKS = {
@@ -718,6 +723,7 @@ function t(lang, key, ...args) {
 }
 
 module.exports = {
+  parseStrictLang,
   normalizeLang,
   LANG_PACKS,
   getLangPack,

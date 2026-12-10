@@ -1,0 +1,36 @@
+{
+  "runId": "RUN-20261210-v1-0-sit",
+  "env": "Staging",
+  "buildVersion": "v1.0.0",
+  "items": [
+    {
+      "tcId": "TC-REQ001-BIZ-001",
+      "status": "Pass",
+      "tester": "Alice",
+      "executorType": "human",
+      "humanVerified": true,
+      "testedAt": "2026-12-10T10:00:00.000Z",
+      "actualResult": "HTTP 200 & JWT accessToken issued"
+    },
+    {
+      "tcId": "TC-REQ001-BIZ-002",
+      "status": "Fail",
+      "tester": "Alice",
+      "executorType": "human",
+      "humanVerified": true,
+      "testedAt": "2026-12-10T10:05:00.000Z",
+      "actualResult": "5회 연속 실패 시 423 대신 HTTP 500 반환됨",
+      "defectId": "BUG-101"
+    },
+    {
+      "tcId": "TC-REQ001-FLOW-001",
+      "status": "Blocked",
+      "tester": "Alice",
+      "executorType": "human",
+      "humanVerified": true,
+      "testedAt": "2026-12-10T10:10:00.000Z",
+      "actualResult": "Staging 테스트 메일 서버 미기동으로 진행 불가",
+      "defectId": "BUG-102"
+    }
+  ]
+}

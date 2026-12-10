@@ -97,6 +97,11 @@ async function runCommit({ cwd = process.cwd(), message = '', flags = {} } = {})
   const { runVerify } = require('./validator');
   const { rebuildQaIndex } = require('./cases');
 
+  if (!isGitRepo(cwd)) {
+    console.error('Git repository is not initialized.');
+    return { ok: false, reason: 'not_git_repo' };
+  }
+
   const conflicts = findConflictFiles(cwd);
   if (conflicts.length > 0) {
     console.error(`⛔ Git conflict markers detected in: ${conflicts.join(', ')}. Safely stopped.`);
@@ -109,11 +114,6 @@ async function runCommit({ cwd = process.cwd(), message = '', flags = {} } = {})
   }
 
   rebuildQaIndex(cwd, lang);
-
-  if (!isGitRepo(cwd)) {
-    console.error('Git repository is not initialized.');
-    return { ok: false, reason: 'not_git_repo' };
-  }
 
   const stageTargets = ['.gitignore', '.sa-qa.json', 'AGENTS.md', 'readme.md', 'qa']
     .filter((p) => fs.existsSync(path.join(cwd, p)));

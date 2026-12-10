@@ -1,0 +1,4 @@
+@startuml
+User -> AuthAPI: POST /api/v1/auth/login
+AuthAPI -> DB: verify & update lock
+@enduml
